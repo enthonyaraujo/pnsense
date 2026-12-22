@@ -13,6 +13,7 @@
 #include "eco.h"
 #include "fangauge.h"
 #include "gpu-profile.h"
+#include "power-hold.h"
 #include "settings.h"
 #include "style.h"
 #include "whisper.h"
@@ -1624,20 +1625,21 @@ typedef struct {
     GDBusConnection *bus;
     const char *board;
     EcoSession eco;
+    PowerHold performance;
 } PowerDaemon;
 
 static gboolean sync_session_profile(gpointer data) {
     PowerDaemon *pd = data;
     int ac = sense_read_ac_online();
     GpuMode mode = gpu_read_mode("/", ac);
-    gboolean quiet = mode == GPU_QUIET || mode == GPU_ECO;
-    if (quiet) {
-        /* Only apply session changes for a plan selected in PNSense. */
-        char mains[64], battery[64];
+    char mains[64] = "", battery[64] = "";
+    if (mode == GPU_PERFORMANCE || mode == GPU_QUIET || mode == GPU_ECO)
         sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
-        quiet = (ac == 0 || ac == 1) &&
-                !strcmp(ac ? mains : battery, mode == GPU_ECO ? "low-power" : "quiet");
-    }
+    const char *saved = ac == 1 ? mains : battery;
+    power_hold_sync(&pd->performance, ac, mode, saved);
+    gboolean quiet = (ac == 0 || ac == 1) &&
+                     ((mode == GPU_QUIET && !strcmp(saved, "quiet")) ||
+                      (mode == GPU_ECO && !strcmp(saved, "low-power")));
     whisper_sync(quiet, gpu_is_awake(pd->board));
     eco_sync(&pd->eco, pd->bus, quiet && ac == 0 && mode == GPU_ECO);
     return G_SOURCE_CONTINUE;
@@ -1645,6 +1647,8 @@ static gboolean sync_session_profile(gpointer data) {
 
 static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
     int ac = sense_read_ac_online();
+    if (ac != 1)
+        power_hold_release(&pd->performance);
     if (ac != 0 && ac != 1)
         return;
     if (!force_check && ac == pd->last_ac)
@@ -1751,6 +1755,7 @@ static int run_power_daemon(void) {
 
     if (session_timer) {
         g_source_remove(session_timer);
+        power_hold_release(&pd.performance);
         whisper_sync(FALSE, TRUE);
         eco_sync(&pd.eco, bus, FALSE);
     }

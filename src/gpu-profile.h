@@ -4,6 +4,7 @@
 
 typedef enum {
     GPU_DEFAULT,
+    GPU_BALANCED,
     GPU_PERFORMANCE,
     GPU_QUIET,
     GPU_ECO,

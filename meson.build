@@ -47,7 +47,7 @@ executable(
 
 executable(
   'pnsense',
-  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c', 'src/palette.c', 'src/whisper.c', 'src/eco.c'],
+  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c', 'src/palette.c', 'src/whisper.c', 'src/eco.c', 'src/power-hold.c'],
   c_args: c_args,
   link_with: backend,
   dependencies: [gtk, gio, math, dl],

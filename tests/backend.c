@@ -542,6 +542,8 @@ static void test_gpu_board_and_profile(void) {
     write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "active\n");
     g_assert_true(gpu_is_awake(board));
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "balanced\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_BALANCED);
     write_mock_file(root, profile, "balanced-performance\n");
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
     g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
