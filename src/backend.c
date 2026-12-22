@@ -1181,6 +1181,44 @@ static gboolean nvml_ensure_loaded(SenseBackend *b) {
     return TRUE;
 }
 
+/* Use the Intel package sensor directly. Acer temperature channels may
+ * lag behind coretemp and hwmon numbers are not stable across boots. */
+int sense_read_package_temp(void) {
+    g_autofree char *base = sys_path("/sys/devices/platform/coretemp.0/hwmon");
+    g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
+    const char *entry;
+    while (dir && (entry = g_dir_read_name(dir))) {
+        g_autofree char *path = g_build_filename(base, entry, NULL);
+        g_autofree char *file = g_build_filename(path, "temp1_label", NULL);
+        g_autofree char *label = read_text_raw(file);
+        if (g_strcmp0(label, "Package id 0") == 0) {
+            int temp = in_dir_int(path, "temp1_input");
+            return temp >= 1000 && temp <= 125000 ? temp / 1000 : SENSE_UNKNOWN;
+        }
+    }
+    return SENSE_UNKNOWN;
+}
+
+/* Only the verified single-NVIDIA configuration uses this short-lived
+ * client. A persistent NVML handle would prevent runtime suspension. */
+int sense_read_awake_gpu_load(const char *board) {
+    if (g_root[0] || !board)
+        return SENSE_UNKNOWN;
+    g_autofree char *path = g_build_filename(board, "power/runtime_status", NULL);
+    g_autofree char *state = read_text_raw(path);
+    if (g_strcmp0(state, "active"))
+        return SENSE_UNKNOWN;
+    SenseBackend b;
+    sense_init(&b, TRUE);
+    NvmlUtilization util = {0};
+    int load = SENSE_UNKNOWN;
+    if (nvml_ensure_loaded(&b) && b.nv_get_util &&
+        b.nv_get_util(b.nvdevice, &util) == 0 && util.gpu <= 100)
+        load = (int)util.gpu;
+    sense_close(&b);
+    return load;
+}
+
 static void read_nvidia(SenseBackend *b, SenseSample *s) {
     if (!b->nvidia_enabled || !s->has_dgpu)
         return;

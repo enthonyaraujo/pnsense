@@ -28,7 +28,7 @@ Select **AC** or **Battery**, then choose a profile for that power source. The c
 
 ![Battery profile selection with Eco and Balanced on an Acer Nitro](docs/images/power.png)
 
-On the verified Nitro ANV15-51 configuration, **AC → Performance** also requests the Linux Performance profile while the plan is active. See [Linux power and NVIDIA adjustments](docs/gpu-profiles.md) for model-specific behavior.
+On the verified Nitro ANV15-51 configuration, **AC → Performance** requests Linux Performance only under sustained GPU load with CPU thermal headroom. See [Linux power and NVIDIA adjustments](docs/gpu-profiles.md) for model-specific behavior.
 
 ## Hardware settings
 

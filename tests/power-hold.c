@@ -54,7 +54,8 @@ static void method(GDBusConnection *bus, const char *sender, const char *path,
         guint32 cookie;
         g_variant_get(args, "(u)", &cookie);
         g_assert_cmpuint(cookie, ==, 42);
-        g_atomic_int_inc(&releases);
+        if (g_atomic_int_add(&releases, 1) == 1)
+            put(PLATFORM "/profile", "balanced\n");
         g_dbus_method_invocation_return_value(call, NULL);
     }
 }
@@ -63,36 +64,43 @@ static gpointer exercise(gpointer data) {
     g_autoptr(GMainContext) context = g_main_context_new();
     g_main_context_push_thread_default(context);
     PowerHold hold = {0};
-    power_hold_sync(&hold, 0, GPU_PERFORMANCE, PERF);
-    power_hold_sync(&hold, -1, GPU_PERFORMANCE, PERF);
-    power_hold_sync(&hold, 1, GPU_DEFAULT, PERF);
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, "balanced");
+    power_hold_sync(&hold, 0, GPU_PERFORMANCE, PERF, TRUE);
+    power_hold_sync(&hold, -1, GPU_PERFORMANCE, PERF, TRUE);
+    power_hold_sync(&hold, 1, GPU_DEFAULT, PERF, TRUE);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, "balanced", TRUE);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, FALSE);
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 0);
 
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_true(hold.held);
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 1);
-    power_hold_sync(&hold, 0, GPU_DEFAULT, "balanced");
+    power_hold_sync(&hold, 0, GPU_DEFAULT, "balanced", TRUE);
     g_assert_cmpint(g_atomic_int_get(&releases), ==, 1);
 
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     while (hold.held)
         g_main_context_iteration(context, TRUE);
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, FALSE);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 2);
     power_hold_release(&hold);
     g_assert_cmpint(g_atomic_int_get(&releases), ==, 1);
 
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_false(hold.held);
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 3);
     power_hold_release(&hold);
-    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF);
-    power_hold_sync(&hold, 1, GPU_BALANCED, "balanced");
-    g_assert_cmpint(g_atomic_int_get(&releases), ==, 2);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, FALSE);
+    g_assert_false(hold.held);
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
+    power_hold_sync(&hold, 1, GPU_PERFORMANCE, PERF, TRUE);
+    g_assert_true(hold.held);
+    power_hold_sync(&hold, 1, GPU_BALANCED, "balanced", FALSE);
+    g_assert_cmpint(g_atomic_int_get(&releases), ==, 3);
     g_main_context_pop_thread_default(context);
     g_main_loop_quit(data);
     return NULL;
@@ -117,6 +125,13 @@ static void test_hold(void) {
     g_setenv("PNSENSE_CONFIG_DIR", root, TRUE);
     put("/sys/class/power_supply/AC/type", "Mains");
     put("/sys/class/power_supply/AC/online", "1");
+    g_assert_cmpint(sense_read_package_temp(), ==, SENSE_UNKNOWN);
+    const char *temp = "/sys/devices/platform/coretemp.0/hwmon/hwmon13/temp1_input";
+    put("/sys/devices/platform/coretemp.0/hwmon/hwmon13/temp1_label", "Package id 0\n");
+    put(temp, "bad");
+    g_assert_cmpint(sense_read_package_temp(), ==, SENSE_UNKNOWN);
+    put(temp, "71000");
+    g_assert_cmpint(sense_read_package_temp(), ==, 71);
     put(PLATFORM "/name", "acer-wmi");
     put(PLATFORM "/choices", "balanced balanced-performance");
     put(PLATFORM "/profile", PERF);
@@ -130,7 +145,7 @@ static void test_hold(void) {
     g_test_dbus_up(daemon);
     g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address(daemon), TRUE);
     PowerHold absent = {0};
-    power_hold_sync(&absent, 1, GPU_PERFORMANCE, PERF);
+    power_hold_sync(&absent, 1, GPU_PERFORMANCE, PERF, TRUE);
     g_assert_false(absent.held);
     power_hold_release(&absent);
     g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -154,8 +169,36 @@ static void test_hold(void) {
     g_assert_cmpint(nftw(root, remove_fixture, 16, FTW_DEPTH | FTW_PHYS), ==, 0);
 }
 
+static void test_demand(void) {
+    PowerDemand d = {0};
+    for (int i = 0; i < 6; ++i) {
+        g_assert_false(power_demand_update(&d, 0, 60, 0));
+        g_assert_false(power_demand_update(&d, 100, 81, 0));
+    }
+    g_assert_false(power_demand_update(&d, 99, 69, 0));
+    g_assert_false(power_demand_update(&d, 49, 69, 0));
+    g_assert_false(power_demand_update(&d, 50, 79, 0));
+    g_assert_false(power_demand_update(&d, 60, 77, 0));
+    g_assert_true(power_demand_update(&d, 70, 75, 0));
+    g_assert_true(power_demand_update(&d, 30, 86, 0));
+    g_assert_true(power_demand_update(&d, 0, 85, 0));
+    g_assert_true(power_demand_update(&d, 0, 85, 0));
+    g_assert_false(power_demand_update(&d, 0, 85, 0));
+    d.active = TRUE;
+    g_assert_false(power_demand_update(&d, 100, 90, 0));
+    for (int i = 1; i < 60; i++)
+        g_assert_false(power_demand_update(&d, 100, 70, i * G_USEC_PER_SEC));
+    g_assert_false(power_demand_update(&d, 100, 70, 60 * G_USEC_PER_SEC));
+    g_assert_false(power_demand_update(&d, 100, 70, 62 * G_USEC_PER_SEC));
+    g_assert_true(power_demand_update(&d, 100, 70, 64 * G_USEC_PER_SEC));
+    g_assert_false(power_demand_update(&d, 100, -1, 66 * G_USEC_PER_SEC));
+    d.active = TRUE;
+    g_assert_false(power_demand_update(&d, -1, 65, 68 * G_USEC_PER_SEC));
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/power/hold", test_hold);
+    g_test_add_func("/power/demand", test_demand);
     return g_test_run();
 }

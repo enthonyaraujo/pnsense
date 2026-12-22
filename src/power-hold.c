@@ -91,17 +91,62 @@ static void request_performance(PowerHold *hold) {
     g_message("Requested Linux Performance for the active AC plan.");
 }
 
-void power_hold_sync(PowerHold *hold, int ac, GpuMode mode, const char *saved) {
+/* Two-second samples. Require sustained rendering and thermal headroom.
+ * Loss of telemetry is not a reason to keep a high CPU minimum. */
+gboolean power_demand_update(PowerDemand *d, int gpu_load, int cpu_temp, gint64 now) {
+    if (cpu_temp >= 90)
+        d->cooldown_until = now + 60 * G_USEC_PER_SEC;
+    if (cpu_temp <= 0 || now < d->cooldown_until || gpu_load < 0 || gpu_load > 100) {
+        d->busy = d->idle = 0;
+        d->active = FALSE;
+    } else if (d->active) {
+        d->idle = gpu_load < 20 ? d->idle + 1 : 0;
+        if (d->idle >= 3) {
+            d->active = FALSE;
+            d->idle = 0;
+        }
+    } else {
+        d->busy = gpu_load >= 50 && cpu_temp < 80 ? d->busy + 1 : 0;
+        if (d->busy >= 3) {
+            d->active = TRUE;
+            d->busy = 0;
+        }
+    }
+    return d->active;
+}
+
+gboolean power_demand_sample(PowerDemand *d, const char *board) {
+    gint64 now = g_get_monotonic_time();
+    if (!board || !gpu_is_awake(board)) {
+        d->probe_after = 0;
+        return power_demand_update(d, -1, -1, now);
+    }
+    if (now < d->cooldown_until || now < d->probe_after)
+        return FALSE;
+    int temp = sense_read_package_temp();
+    int load = temp > 0 && temp < 90 ? sense_read_awake_gpu_load(board) : -1;
+    gboolean boost = power_demand_update(d, load, temp, now);
+    /* Leave an idle GPU enough time to enter runtime D3 between probes. */
+    if (!boost && load < 20)
+        d->probe_after = now + 10 * G_USEC_PER_SEC;
+    return boost;
+}
+
+void power_hold_sync(PowerHold *hold, int ac, GpuMode mode, const char *saved, gboolean boost) {
     gboolean performance = ac == 1 && mode == GPU_PERFORMANCE &&
                            !g_strcmp0(saved, "balanced-performance");
     gboolean was_held = hold->held;
-    if (performance)
+    if (performance && !boost && !hold->held)
+        return; /* Keep a manual cancellation until the user leaves the plan. */
+    if (performance && boost)
         request_performance(hold);
     else
         power_hold_release(hold);
 
     /* TuneD may restore Balanced when unloading a policy. Reconcile only
      * once, during our own transition, never on subsequent polling ticks. */
+    if (was_held && !hold->held)
+        g_message("Released Linux Performance request.");
     if (was_held == hold->held || ac != 1 ||
         !(performance || (mode == GPU_QUIET && !g_strcmp0(saved, "quiet")) ||
           (mode == GPU_ECO && !g_strcmp0(saved, "low-power"))))

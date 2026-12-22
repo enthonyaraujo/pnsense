@@ -10,7 +10,7 @@ missing PNSense platform profile disable these adjustments.
 
 | Display name | Kernel profile | Additional behavior |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Request Linux Performance and a +100 MHz graphics offset on AC |
+| Performance | `balanced-performance` | On AC, request +100 MHz on the GPU and adapt the Linux power policy to demand |
 | Balanced | `balanced` | Release PNSense adjustments |
 | Quiet | `quiet` | Request WhisperMode on AC when supported |
 | Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
@@ -22,14 +22,26 @@ profile is called `balanced-performance` in Linux. Fedora's TuneD mapping on
 the tested machine recognized `balanced`, `quiet` and `low-power` but ignored
 `balanced-performance`. This allowed the CPU to stay on a balanced policy.
 
-The user service now requests a temporary `performance` hold through the
-Power Profiles D-Bus API when the saved AC plan and driver both indicate
-Performance. The session check runs every two seconds, even with the window
-closed. Changing plans, disconnecting AC or stopping the service releases
-the request. The desktop manager decides which policy takes effect. If it
-revokes the hold, PNSense respects that choice until you leave and re-enter
-the mode. Without a running compatible provider the firmware controls still
-work. No additional power manager is installed.
+The user service checks the saved AC plan and the active firmware mode every
+two seconds. Both must indicate Performance. The following thresholds are
+PNSense policy choices for the verified configuration, not Acer specifications.
+
+- Request a temporary Linux Performance hold after three consecutive samples
+  with NVIDIA load at least 50% and CPU package temperature below 80 °C.
+  GPU workloads other than games can also trigger it.
+- Release after three samples below 20% load, or on the first check with a
+  suspended GPU, unavailable telemetry or CPU temperature at least 90 °C.
+  After a hot sample, wait at least 60 seconds before qualifying again.
+  At idle, GPU utilization probes are spaced by at least ten seconds while
+  the GPU stays awake. The service skips NVML if it sees a sleeping GPU.
+- Changing plans, disconnecting AC or stopping the service releases the hold.
+  Manual cancellation is respected until you leave and re-enter the plan.
+
+The hold uses the Power Profiles D-Bus API. Without a hold, the desktop's
+own policy applies. Leave it on Balanced for adaptive CPU scaling. A manually
+selected Performance policy or another app's hold may still keep the CPU
+minimum high. The firmware profile and GPU offset work independently of
+the hold. Firmware fan speeds can still be higher than in Balanced.
 
 TuneD can reset the firmware to Balanced during a policy change. PNSense
 checks once at the transition and reapplies the matching AC plan if it is
@@ -37,7 +49,10 @@ still selected. It does not continually rewrite the firmware.
 
 ### What was verified
 
-On Fedora with an i5-13420H, the governor changed from `powersave` to
+In an idle test with the adaptive build, the CPU minimum stayed at 10% with
+Turbo enabled and the firmware in Performance. Load transitions were tested
+with simulated samples. In the earlier forced-hold test on Fedora with an
+i5-13420H, the governor changed from `powersave` to
 `performance`, the energy preference from `balance_performance` to
 `performance`, and Intel P-State's minimum performance percentage from 10
 to 100. This is a policy setting, not CPU utilization. It can increase heat

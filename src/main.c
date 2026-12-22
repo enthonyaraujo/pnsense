@@ -1626,6 +1626,7 @@ typedef struct {
     const char *board;
     EcoSession eco;
     PowerHold performance;
+    PowerDemand demand;
 } PowerDaemon;
 
 static gboolean sync_session_profile(gpointer data) {
@@ -1636,7 +1637,9 @@ static gboolean sync_session_profile(gpointer data) {
     if (mode == GPU_PERFORMANCE || mode == GPU_QUIET || mode == GPU_ECO)
         sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
     const char *saved = ac == 1 ? mains : battery;
-    power_hold_sync(&pd->performance, ac, mode, saved);
+    gboolean selected = ac == 1 && mode == GPU_PERFORMANCE && !strcmp(saved, "balanced-performance");
+    gboolean boost = power_demand_sample(&pd->demand, selected ? pd->board : NULL);
+    power_hold_sync(&pd->performance, ac, mode, saved, boost);
     gboolean quiet = (ac == 0 || ac == 1) &&
                      ((mode == GPU_QUIET && !strcmp(saved, "quiet")) ||
                       (mode == GPU_ECO && !strcmp(saved, "low-power")));
@@ -1647,8 +1650,10 @@ static gboolean sync_session_profile(gpointer data) {
 
 static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
     int ac = sense_read_ac_online();
-    if (ac != 1)
+    if (ac != 1) {
+        power_demand_sample(&pd->demand, NULL);
         power_hold_release(&pd->performance);
+    }
     if (ac != 0 && ac != 1)
         return;
     if (!force_check && ac == pd->last_ac)

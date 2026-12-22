@@ -6,7 +6,7 @@ A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10d
 
 | Nome na interface | Perfil do kernel | Comportamento adicional |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Solicita Desempenho no Linux e +100 MHz na GPU na tomada |
+| Performance | `balanced-performance` | Na tomada, solicita +100 MHz na GPU e adapta a política do Linux à demanda |
 | Balanced | `balanced` | Desfaz os ajustes do PNSense |
 | Quiet | `quiet` | Solicita WhisperMode na tomada, se disponível |
 | Eco | `low-power` | Solicita WhisperMode, se disponível. Na bateria, reduz brilho e volume e desliga a iluminação do teclado compatível |
@@ -15,13 +15,19 @@ A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10d
 
 Na configuração acima, selecione **AC → Performance**. No Linux, esse perfil do firmware se chama `balanced-performance`. O TuneD do Fedora testado reconhecia `balanced`, `quiet` e `low-power`, mas ignorava `balanced-performance`. Por isso, a CPU podia continuar com uma política balanceada.
 
-O serviço da sessão solicita temporariamente `performance` pela API Power Profiles do D-Bus quando o plano salvo da tomada e o driver indicam Performance. A verificação ocorre a cada dois segundos, mesmo com a janela fechada. Trocar de plano, desconectar o carregador ou parar o serviço libera a solicitação. O gerenciador de energia decide a política efetiva. Se ele cancelar a solicitação, o PNSense respeita a escolha até você sair e entrar novamente no modo. Sem um provedor compatível em execução, o controle do firmware continua disponível. A instalação não adiciona outro gerenciador de energia.
+A cada dois segundos, o serviço da sessão confere se o plano salvo da tomada e o perfil ativo do firmware indicam Performance. Os limites abaixo são escolhas do PNSense para a configuração validada.
+
+- Solicita Desempenho temporariamente no Linux após três amostras consecutivas com carga da NVIDIA de pelo menos 50% e temperatura do pacote da CPU abaixo de 80 °C. Outros trabalhos gráficos também podem ativar a solicitação.
+- Libera a solicitação após três leituras abaixo de 20% de carga ou na primeira verificação com GPU suspensa, leitura indisponível ou CPU a 90 °C ou mais. Depois de uma leitura quente, aguarda pelo menos 60 segundos antes de reavaliar. Em repouso, se a GPU continua acordada, as consultas de carga ficam espaçadas por pelo menos dez segundos. O serviço evita consultar a NVML quando detecta a GPU suspensa.
+- Trocar de plano, desconectar o carregador ou parar o serviço libera a solicitação. Se o usuário cancelar a solicitação, o PNSense respeita a escolha até sair e entrar novamente no plano.
+
+A solicitação usa a API Power Profiles do D-Bus. Sem ela, vale a política do ambiente gráfico. Deixe o Linux em Balanceado para permitir frequência adaptativa. Selecionar Desempenho manualmente no sistema ou mantê-lo por outro aplicativo pode elevar o mínimo da CPU. O perfil do firmware e o ajuste da GPU funcionam independentemente dessa solicitação. O firmware ainda pode manter as ventoinhas mais rápidas que em Balanced.
 
 O TuneD pode redefinir o firmware para Balanced durante a troca de política. Nessa transição, o PNSense verifica uma vez se o plano da tomada continua selecionado e, se necessário, reaplica o perfil correspondente.
 
 ### O que foi validado
 
-No Fedora com i5-13420H, o governador passou de `powersave` para `performance`, a preferência de energia passou de `balance_performance` para `performance` e o percentual mínimo de desempenho do Intel P-State passou de 10 para 100. Esse percentual define uma política de desempenho e não representa uso de CPU. O consumo elétrico e o aquecimento podem aumentar. Os limites de potência de longa e curta duração permaneceram em 65 W e 115 W. A NVML confirmou +100 MHz na GPU. A volta ao Balanced liberou a solicitação e o ajuste gráfico. O PNSense não escreve em multiplicadores, tensões ou limites de potência da CPU.
+No teste sem jogo com a versão adaptativa, o mínimo permaneceu em 10% com Turbo habilitado e Performance no firmware. As transições de carga foram testadas com amostras simuladas. No teste anterior com solicitação contínua no Fedora com i5-13420H, o governador passou de `powersave` para `performance`, a preferência de energia passou de `balance_performance` para `performance` e o percentual mínimo de desempenho do Intel P-State passou de 10 para 100. Esse percentual define uma política de desempenho e não representa uso de CPU. O consumo elétrico e o aquecimento podem aumentar. Os limites de potência de longa e curta duração permaneceram em 65 W e 115 W. A NVML confirmou +100 MHz na GPU. A volta ao Balanced liberou a solicitação e o ajuste gráfico. O PNSense não escreve em multiplicadores, tensões ou limites de potência da CPU.
 
 Com o notebook na tomada, confira o firmware, a política de energia e a GPU separadamente.
 
