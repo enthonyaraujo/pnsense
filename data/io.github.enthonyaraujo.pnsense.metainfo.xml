@@ -33,6 +33,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.0" date="2026-12-17">
+      <description>
+        <p>Automatic Nitro and Predator themes, a new PN icon, a visual RGB keyboard editor and improved permission migration.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-17">
       <description>
         <p>First PNSense release with hardware monitoring, fan controls, thermal profiles and migration from OpenSense.</p>

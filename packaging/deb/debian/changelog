@@ -1,3 +1,10 @@
+pnsense (0.2.0-1) unstable; urgency=medium
+
+  * Add automatic themes, the PN icon and a visual RGB editor.
+  * Retry managed group migration on driver activation.
+
+ -- Enthony Araujo <enthonyaraujo@users.noreply.github.com>  Thu, 17 Dec 2026 18:30:00 -0300
+
 pnsense (0.1.0-1) unstable; urgency=medium
 
   * Initial PNSense release with migration from OpenSense.

@@ -1,5 +1,5 @@
 Name:           pnsense
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        PNSense — Predator/Nitro Sense for Linux
 Obsoletes:      opensense < 0.4.0
@@ -83,5 +83,8 @@ fi
 %{_prefix}/lib/systemd/user/pnsense-power.service
 
 %changelog
+* Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-1
+- Add automatic themes, the PN icon and a visual RGB editor.
+
 * Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.1.0-1
 - Initial PNSense release with migration from OpenSense.
