@@ -673,11 +673,6 @@ static void check_epp(const char *root, const char *expected) {
     }
 }
 
-static void high_load(CpuPolicy *p, gint64 now) {
-    for (int i = 0; i < 3; ++i)
-        cpu_policy_sync(p, TRUE, 98, 70, now + i * 2 * G_USEC_PER_SEC);
-}
-
 static void test_adaptive_cpu(void) {
     g_autofree char *root = make_mock_root();
     setup_full_nitro_mock(root);
@@ -697,64 +692,77 @@ static void test_adaptive_cpu(void) {
     }
     CpuPolicy p = {0};
     const gint64 sec = G_USEC_PER_SEC;
-    cpu_policy_sync(&p, TRUE, 99, 80, 0);
-    cpu_policy_sync(&p, TRUE, 60, 79, 2 * sec);
-    cpu_policy_sync(&p, TRUE, 70, 79, 4 * sec);
+    /* Replay the ANV15-51 game trace. A busy RTX must not force the
+     * processor to performance, even when the package initially looks cool. */
+    for (int i = 0; i < 8; ++i)
+        cpu_policy_sync(&p, TRUE, 74, i * sec);
     check_epp(root, "balance_performance");
-    cpu_policy_sync(&p, TRUE, 99, 79, 6 * sec);
-    cpu_policy_sync(&p, TRUE, 25, 89, 8 * sec);
-    check_epp(root, "performance");
-    cpu_policy_sync(&p, TRUE, 99, 90, 10 * sec);
-    high_load(&p, 64 * sec);
+    const int trace[] = {91, 76, 100, 96, 63};
+    for (guint i = 0; i < G_N_ELEMENTS(trace); ++i) {
+        cpu_policy_sync(&p, TRUE, trace[i], (8 + i) * sec);
+        check_epp(root, "balance_power");
+    }
+    /* The cool period resets on a single warm reading. */
+    cpu_policy_sync(&p, TRUE, 71, 31 * sec);
+    cpu_policy_sync(&p, TRUE, 70, 32 * sec);
+    cpu_policy_sync(&p, TRUE, 70, 52 * sec - 1);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, TRUE, 70, 52 * sec);
     check_epp(root, "balance_performance");
-    high_load(&p, 70 * sec);
-    cpu_policy_sync(&p, TRUE, 24, 65, 76 * sec);
-    cpu_policy_sync(&p, TRUE, 0, 65, 78 * sec);
-    check_epp(root, "performance");
-    cpu_policy_sync(&p, TRUE, 0, 65, 80 * sec);
+    cpu_policy_sync(&p, TRUE, 77, 54 * sec);
     check_epp(root, "balance_performance");
-    high_load(&p, 82 * sec);
-    cpu_policy_sync(&p, TRUE, 99, -1, 88 * sec);
+    cpu_policy_sync(&p, TRUE, 78, 55 * sec);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, TRUE, -1, 56 * sec);
     check_epp(root, "balance_performance");
-    high_load(&p, 90 * sec);
-    check_epp(root, "performance");
+    cpu_policy_sync(&p, TRUE, 79, 58 * sec);
     p = (CpuPolicy){0};
     cpu_policy_recover(&p);
     check_epp(root, "balance_performance");
-    high_load(&p, 96 * sec);
+
+    /* On upgrade recover only the old service's recorded performance bit. */
+    write_mock_file(root, POLICY "0" EPP_FILE, "performance");
+    write_mock_file(root, POLICY "1" EPP_FILE, "performance");
+    write_mock_file(root, "/run/pnsense-gpu/cpu-policies", "1");
+    cpu_policy_recover(&p);
+    g_autofree char *unowned = g_strconcat(root, POLICY "1" EPP_FILE, NULL);
+    g_autofree char *value = NULL;
+    g_assert_true(g_file_get_contents(unowned, &value, NULL, NULL));
+    g_assert_cmpstr(value, ==, "performance");
+    write_mock_file(root, POLICY "1" EPP_FILE, "balance_performance");
+    check_epp(root, "balance_performance");
+
+    cpu_policy_sync(&p, TRUE, 80, 96 * sec);
     write_mock_file(root, POLICY "4" EPP_FILE, "power");
-    cpu_policy_sync(&p, TRUE, 99, 68, 102 * sec);
+    cpu_policy_sync(&p, TRUE, 84, 102 * sec);
     g_assert_true(p.overridden);
     g_assert_cmpuint(p.owned, ==, 0);
     g_autofree char *attr = g_strconcat(root, POLICY "4" EPP_FILE, NULL);
     g_autofree char *manual = NULL;
     g_assert_true(g_file_get_contents(attr, &manual, NULL, NULL));
     g_assert_cmpstr(manual, ==, "power");
-    cpu_policy_sync(&p, FALSE, -1, -1, 104 * sec);
+    cpu_policy_sync(&p, FALSE, -1, 104 * sec);
     /* Preflight succeeds, O_NOFOLLOW rejects policy4 after four writes. */
     g_assert_cmpint(g_unlink(attr), ==, 0);
     g_assert_cmpint(symlink("../policy5" EPP_FILE, attr), ==, 0);
     g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*incomplete*");
-    high_load(&p, 106 * sec);
+    cpu_policy_sync(&p, TRUE, 86, 106 * sec);
     g_test_assert_expected_messages();
     check_epp(root, "balance_performance");
     g_assert_cmpuint(p.owned, ==, 0);
-    cpu_policy_sync(&p, FALSE, -1, -1, 112 * sec);
+    cpu_policy_sync(&p, FALSE, -1, 112 * sec);
     write_mock_file(root, POLICY "4" EPP_FILE, "balance_performance");
-    high_load(&p, 114 * sec);
-    check_epp(root, "performance");
-    cpu_policy_sync(&p, FALSE, 98, 70, 120 * sec);
-    check_epp(root, "balance_performance");
-    high_load(&p, 122 * sec);
-    cpu_policy_sync(&p, TRUE, -1, 70, 128 * sec);
+    cpu_policy_sync(&p, TRUE, 86, 114 * sec);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, FALSE, 90, 120 * sec);
     check_epp(root, "balance_performance");
     write_mock_file(root, POLICY "4/scaling_governor", "performance");
-    high_load(&p, 130 * sec);
+    cpu_policy_sync(&p, TRUE, 86, 130 * sec);
     check_epp(root, "balance_performance");
     write_mock_file(root, POLICY "4/scaling_governor", "powersave");
-    cpu_policy_sync(&p, FALSE, -1, -1, 136 * sec);
+    cpu_policy_sync(&p, FALSE, -1, 136 * sec);
     write_mock_file(root, "/proc/cpuinfo", "other CPU");
-    high_load(&p, 138 * sec);
+    cpu_policy_sync(&p, TRUE, 86, 138 * sec);
     check_epp(root, "balance_performance");
     sense_set_root(NULL);
     rm_rf(root);

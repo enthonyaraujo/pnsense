@@ -36,11 +36,12 @@ profile and power source.
 
 ### Test build CPU and fan behavior
 
-On the i5-13420H in the Nitro configuration above, all 12 policies must be online with active Intel P-State, the `powersave` governor and an energy performance preference (EPP) of `balance_performance`. Test GNOME Performance separately. PNSense respects manual policies.
+On the i5-13420H in the Nitro configuration above, all 12 policies must be online with active Intel P-State, the `powersave` governor and an energy performance preference (EPP) of `balance_performance`. PNSense respects a manual GNOME Performance setting, which prevents this adjustment. Use GNOME Balanced for testing.
 
-- On AC in Performance with the RTX awake, three consecutive samples of at least 60% GPU utilization and CPU temperature below 80 °C select EPP `performance`. Sampling runs every 2 s, backing off to 10 s at idle.
-- Three samples below 25% GPU utilization release the preference. At 90 °C or higher, it is released immediately with a cooldown of at least 60 s. Missing telemetry, GPU suspension, leaving Performance, battery power or stopping the service also release the preference. The +100 MHz offset follows the profile and power source independently.
-- These are experimental PNSense thresholds. The EPP change keeps the CPU within factory limits. If another tool changes EPP or the governor, the service respects that choice and releases the other policies.
+- On AC in Performance with the RTX awake, the service samples CPU package temperature every 500 ms. It keeps the normal Linux preference even at 100% GPU utilization.
+- At 78 °C or above the service requests `balance_power` and checks all 12 policies. It restores `balance_performance` after 20 consecutive seconds of readings at or below 70 °C. A higher reading restarts the wait.
+- Leaving Performance, unplugging AC, GPU suspension, losing the sensor or stopping the service releases only the settings PNSense still owns. CPU thermal management preserves the Acer profile and +100 MHz graphics offset while the profile and power source allow it.
+- These thresholds are experimental. The [Intel P-State preference](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influences frequency selection. Temperature can still rise between readings. In the previous RDR2 test, EPP `performance` activated before a 100 °C spike. This build removes that trigger. Temperature and FPS still need a new hardware test.
 
 **Balanced** and **Performance** default to **Auto**, letting the firmware adjust fan speed to temperature. Selecting Auto, Max or Custom saves the confirmed pair by profile and power source in `power_plans.ini`. Selecting a profile or restoring the session plan recalls that pair. The driver selects Auto when switching to Eco or Quiet.
 

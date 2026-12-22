@@ -21,11 +21,12 @@ O serviço restaura o plano salvo ao iniciar, ao retomar da suspensão e ao troc
 
 ### CPU e ventoinhas na versão de teste
 
-No i5-13420H do Nitro acima, o serviço verifica se as 12 políticas estão online com Intel P-State ativo, governador `powersave` e preferência entre energia e desempenho (EPP) em `balance_performance`. Se o GNOME já estiver em Desempenho, mantenha esse cenário como teste separado. O PNSense respeita a política manual.
+No i5-13420H do Nitro acima, o serviço verifica se as 12 políticas estão online com Intel P-State ativo, governador `powersave` e preferência entre energia e desempenho (EPP) em `balance_performance`. O PNSense respeita o modo Desempenho manual do GNOME, que impede este ajuste. Para testar, deixe o GNOME em Balanceado.
 
-- Com Performance na tomada e a RTX ativa, três leituras consecutivas de GPU a pelo menos 60% e CPU abaixo de 80 °C ativam EPP `performance`. A leitura ocorre a cada 2 s, com intervalo de 10 s em repouso.
-- Três leituras abaixo de 25% de GPU liberam o ajuste. A 90 °C ou mais, o serviço o libera imediatamente e espera pelo menos 60 s. Perda de telemetria, suspensão da GPU, saída do perfil, bateria e parada do serviço também liberam a preferência. Os +100 MHz seguem o perfil e a alimentação de forma independente.
-- Esses limites são experimentais do PNSense. O ajuste de EPP mantém a CPU dentro dos limites de fábrica. Se outra ferramenta mudar a preferência ou o governador, o serviço preserva a mudança e recua nas demais políticas.
+- Em Performance na tomada e com a RTX ativa, o serviço consulta a temperatura do pacote da CPU a cada 500 ms. Ele mantém a preferência normal do Linux mesmo quando a GPU está a 100% de uso.
+- A partir de 78 °C, o serviço solicita `balance_power` e verifica a leitura nas 12 políticas. Só restaura `balance_performance` após 20 segundos seguidos com leituras de até 70 °C. Uma leitura acima de 70 °C reinicia a espera.
+- Ao sair de Performance, desconectar a fonte, suspender a GPU, perder o sensor ou parar o serviço, o PNSense libera apenas os ajustes que ainda controla. O gerenciamento térmico da CPU preserva o perfil Acer e o ajuste gráfico de +100 MHz enquanto o perfil e a alimentação permitirem.
+- Os limiares são experimentais. A [preferência do Intel P-State](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influencia a escolha de frequência. A temperatura ainda pode subir entre leituras. A versão anterior ativou EPP `performance` durante o teste no Red Dead 2, antes de um pico de 100 °C. A versão atual remove esse gatilho. A validação térmica e de FPS exige outra medição no notebook.
 
 Ao selecionar **Balanced** ou **Performance**, o PNSense usa **Auto** por padrão. O firmware adapta as rotações à temperatura. Selecionar Auto, Max ou Custom salva o par confirmado por perfil e fonte de alimentação em `power_plans.ini`. A restauração ocorre ao selecionar o perfil ou restaurar o plano da sessão. Em Eco e Quiet, o driver seleciona Auto na troca de perfil.
 
