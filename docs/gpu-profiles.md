@@ -121,3 +121,32 @@ Static analysis of NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256
 
 No direct CPU overclock was identified in these handlers. The firmware's
 internal behavior and Windows runtime power policy remain unverified.
+
+### How NitroSense applies a profile
+
+Static analysis of the ANV15-51 package, version 5.2.84. REA references below use the first eight digits of each evidence ID.
+
+1. **Thermal mode.** In the UI mode switch, `CheckFanControl` consults the scenario's fan settings and the UI requests WhisperMode for Quiet and Eco. Performance maps to Extreme (4). The Turbo button has a separate path that can request Max. The UI also includes an HID path gated by `oc_profile`. The model configuration sets `ACDCModeSet=true`, which does not establish runtime use of HID. REA `ev_816b1e5b`, checked against `main.js` and `dist/widgets/main/main.ce24a9a875916226.js` in `app.asar`.
+2. **Firmware.** At `0x140024ef0`, the service calls `AcerGamingFunction.SetGamingMiscSetting` in `ROOT\WMI` and waits 30 ms after obtaining the response. The Performance value matches [WMID_gaming_set_misc_setting](../drivers/pnsense/src/pnsense.c). Separate handlers set fan behavior, speed, table and gaming profile configuration. There are no direct calls to those handlers in `set_operation_mode`. REA `ev_d4c77cd9`, `ev_cf5bf34b`, `ev_578837a4`.
+3. **GPU.** Level 2 reaches the graphics routine at `0x1400258d0`. Core and memory adjustments depend on the board. A clock offset does not specify a wattage. REA `ev_121685d2`.
+4. **CPU and Windows power plan.** PE imports identified the write functions in the companion agents. Checking arguments at direct calls to [PowerWriteACValueIndex](https://learn.microsoft.com/en-us/windows/win32/api/powersetting/nf-powersetting-powerwriteacvalueindex) and its DC counterpart yielded 21 sites in `AcerQAAgent.exe` and 12 in `AcerCCAgent.exe`. The subgroups covered video, sleep, battery and energy saver. None used the processor subgroup (`54533251-82be-4824-96c1-47b60b740d00`). This does not rule out switching entire schemes, indirect calls or firmware behavior. REA `ev_fd0f4228` and `ev_e5aae60f` for imports, followed by x64 instruction inspection.
+
+### Limits observed on Fedora
+
+Nitro ANV15-51, BIOS V1.60, i5-13420H, RTX 3050 6 GB, kernel 7.3.9-300.fc45, PNSense `6b90a70`, on AC. With GNOME in Performance and firmware in `balanced-performance`, both [powercap](https://docs.kernel.org/power/powercap.html) interfaces for `package-0` were enabled. These measurements apply to Linux only.
+
+| Interface under /sys/class/powercap | PL1 | Long window | PL2 | Short window |
+| --- | ---: | ---: | ---: | ---: |
+| `intel-rapl:0` | 65 W | 55.968 s | 115 W | 2.44 ms |
+| `intel-rapl-mmio:0` | 35 W | 27.984 s | 115 W | 2.44 ms |
+
+Limits stayed constant across ten RDR2 samples. Reading `energy_uj` required additional privileges. The limits alone do not identify which constraint bound the CPU. [Intel defines Tau](https://cdrdv2-public.intel.com/743844/743844-015.pdf#page=77) as an averaging constant for PL1. It does not specify how many seconds the CPU will stay in Turbo.
+
+GPU utilization was 99% in these samples. GPU power ranged from 50.26 to 56.44 W and the enforced GPU limit from 51.07 to 59.30 W. The frequency ceiling on `policy0` ranged from 2,715 to 3,415 MHz. The `nvidia-powerd` service was active. [Dynamic Boost](https://download.nvidia.com/XFree86/Linux-x86_64/615.78.08/README/dynamicboost.html) can adjust that ceiling with workload. These readings do not identify the cause of each change.
+
+### Application to PNSense and outstanding validation
+
+- Keep Acer thermal selection, board-specific NVML offsets and NVIDIA power management. Distinguish CPU frequency ceilings, measured clocks, both sets of limits and actual GPU power in diagnostics. Avoid hardcoding PL1, PL2, Tau or `scaling_max_freq` from this sample.
+- Compare fan state before and after profile changes. If a reproducible delay causes immediate verification in [sense_set_profile](../src/backend.c) to fail, test a second read after 30 ms. Do not repeat the write or force Max.
+- Record Balanced → Performance → Balanced on the same physical notebook under Windows and Linux. Match scene, render resolution, API, V-Sync, power source and starting temperature. Record active power scheme and processor settings, both power interfaces when available, package power, effective clocks, thermal throttling, GPU, RPM and frame times. Compare average FPS and 1% lows across repeated runs.
+- On Linux, also compare both GNOME modes, selecting the Acer profile last and confirming +100 MHz. Only test a reversible CPU preference if performance improves consistently with other settings held equal. Check restoration on game exit and AC removal.

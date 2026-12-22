@@ -60,3 +60,32 @@ Análise estática do NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256 
 - Em `0x14000d160`, a rotina da GPU aplica frequências específicas da placa. Na entrada PCI correspondente em `Nitro ANV15-51.ini`, Extreme indica +100 MHz no núcleo gráfico e ajuste de 0 MHz na memória. REA `ev_b4cd1b767503a6eb7958d69dc361af0beb6fc4a5ce8242b9f0f7b59a07a18e37`.
 
 Não foi identificado overclock direto da CPU nessas rotinas. O comportamento interno do firmware e a política do Windows em execução permanecem sem validação.
+
+### Como o NitroSense aplica o perfil
+
+Análise estática do pacote 5.2.84 para o ANV15-51. As referências REA abaixo usam os primeiros oito dígitos de cada identificador de evidência.
+
+1. **Modo térmico.** No fluxo de troca da interface, `CheckFanControl` consulta o perfil de ventilação do cenário e a interface pede WhisperMode para Quiet e Eco. Performance corresponde a Extreme (4). O botão Turbo tem um caminho separado que pode solicitar Max. A interface também prevê uma via HID condicionada a `oc_profile`. A configuração do modelo indica `ACDCModeSet=true`, o que não confirma o uso de HID em execução. REA `ev_816b1e5b`, arquivos verificados no `app.asar`, em `main.js` e `dist/widgets/main/main.ce24a9a875916226.js`.
+2. **Firmware.** Em `0x140024ef0`, o serviço chama `AcerGamingFunction.SetGamingMiscSetting` em `ROOT\WMI` e, após obter a resposta, espera 30 ms. O valor de Performance coincide com o de [WMID_gaming_set_misc_setting](../drivers/pnsense/src/pnsense.c). Os comandos de comportamento, velocidade e tabela de ventilação e de configuração do perfil têm manipuladores separados. Não há chamada direta a eles em `set_operation_mode`. REA `ev_d4c77cd9`, `ev_cf5bf34b`, `ev_578837a4`.
+3. **GPU.** O nível 2 chega à rotina gráfica em `0x1400258d0`. O ajuste do núcleo e da memória depende da placa. Um deslocamento de frequência não define uma potência em watts. REA `ev_121685d2`.
+4. **CPU e plano do Windows.** As importações PE identificaram as funções de escrita nos agentes auxiliares. A análise dos argumentos das chamadas diretas a [PowerWriteACValueIndex](https://learn.microsoft.com/en-us/windows/win32/api/powersetting/nf-powersetting-powerwriteacvalueindex) e sua variante DC encontrou 21 locais em `AcerQAAgent.exe` e 12 em `AcerCCAgent.exe`. Os subgrupos eram vídeo, suspensão, bateria e economia de energia. Nenhum usava o grupo do processador (`54533251-82be-4824-96c1-47b60b740d00`). Isso não exclui troca do esquema inteiro, chamadas indiretas ou ações internas do firmware. REA `ev_fd0f4228` e `ev_e5aae60f` para as importações, seguido de inspeção das instruções x64.
+
+### Limites observados no Fedora
+
+Nitro ANV15-51, BIOS V1.60, i5-13420H, RTX 3050 6 GB, kernel 7.3.9-300.fc45, PNSense `6b90a70`, na tomada. Com o GNOME em Desempenho e o firmware em `balanced-performance`, as duas interfaces [powercap](https://docs.kernel.org/power/powercap/powercap.html) de `package-0` estavam habilitadas. Os valores abaixo são leituras locais. Não foram extraídos do Windows.
+
+| Interface em /sys/class/powercap | PL1 | Janela longa | PL2 | Janela curta |
+| --- | ---: | ---: | ---: | ---: |
+| `intel-rapl:0` | 65 W | 55,968 s | 115 W | 2,44 ms |
+| `intel-rapl-mmio:0` | 35 W | 27,984 s | 115 W | 2,44 ms |
+
+Os limites permaneceram estáveis nas dez amostras com RDR2. Os arquivos `energy_uj` exigiam privilégios. A leitura dos limites não identifica qual deles restringiu a CPU. A [Intel descreve Tau](https://cdrdv2-public.intel.com/743844/743844-015.pdf#page=77) como uma constante de média de potência do PL1. Ela não determina quantos segundos a CPU permanecerá em Turbo.
+
+Nessas amostras, a utilização da GPU ficou em 99%, o consumo variou de 50,26 a 56,44 W e o limite efetivo da GPU variou de 51,07 a 59,30 W. O teto de frequência de `policy0` variou de 2.715 a 3.415 MHz. O serviço `nvidia-powerd` estava ativo. O [Dynamic Boost](https://download.nvidia.com/XFree86/Linux-x86_64/615.78.08/README/dynamicboost.html) pode ajustar esse teto conforme a carga. Essas leituras não identificam a causa de cada variação.
+
+### Aplicação no PNSense e validação pendente
+
+- Manter a seleção térmica da Acer, o ajuste NVML por placa e a gestão de potência da NVIDIA. Distinguir no diagnóstico o teto da CPU, a frequência medida, os dois conjuntos de limites e a potência efetiva da GPU. Evitar fixar PL1, PL2, Tau ou `scaling_max_freq` com base nesta amostra.
+- Na troca de perfil, comparar o estado das ventoinhas antes e depois. Se a confirmação imediata em [sense_set_profile](../src/backend.c) falhar por atraso reproduzível, testar uma segunda leitura após 30 ms. Não repetir a escrita nem forçar Max.
+- No mesmo notebook físico, registrar Balanced → Performance → Balanced no Windows e no Linux. Usar a mesma cena, resolução de renderização, API, V-Sync, fonte e temperatura inicial. Registrar o esquema ativo e os parâmetros da CPU, ambas as interfaces de potência quando disponíveis, potência do pacote, clocks efetivos, limitações térmicas, GPU, RPM e tempos de quadro. Comparar FPS médio e 1% low em execuções repetidas.
+- No Linux, comparar também os dois modos do GNOME, aplicando o perfil Acer por último e confirmando os +100 MHz. Só testar uma preferência de CPU reversível se houver ganho repetível com os demais parâmetros equivalentes. Verificar a restauração ao fechar o jogo e ao retirar a fonte.
