@@ -1,4 +1,4 @@
-# NVIDIA adjustments by thermal profile
+# Linux power and NVIDIA adjustments by thermal profile
 
 **English** · [Português (Brasil)](gpu-profiles.pt-BR.md)
 
@@ -10,14 +10,58 @@ missing PNSense platform profile disable these adjustments.
 
 | Display name | Kernel profile | Additional behavior |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Request +100 MHz graphics offset on AC |
+| Performance | `balanced-performance` | Request Linux Performance and a +100 MHz graphics offset on AC |
 | Balanced | `balanced` | Release PNSense adjustments |
 | Quiet | `quiet` | Request WhisperMode on AC when supported |
 | Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
 
-The thermal mode still works independently of these features. The desktop
-power plan, CPU limits, fan curves, GPU power limit and VRAM clocks are unchanged
-by the new services.
+## Linux Performance on AC
+
+On the configuration above, select **AC → Performance**. The firmware
+profile is called `balanced-performance` in Linux. Fedora's TuneD mapping on
+the tested machine recognized `balanced`, `quiet` and `low-power` but ignored
+`balanced-performance`. This allowed the CPU to stay on a balanced policy.
+
+The user service now requests a temporary `performance` hold through the
+Power Profiles D-Bus API when the saved AC plan and driver both indicate
+Performance. The session check runs every two seconds, even with the window
+closed. Changing plans, disconnecting AC or stopping the service releases
+the request. The desktop manager decides which policy takes effect. If it
+revokes the hold, PNSense respects that choice until you leave and re-enter
+the mode. Without a running compatible provider the firmware controls still
+work. No additional power manager is installed.
+
+TuneD can reset the firmware to Balanced during a policy change. PNSense
+checks once at the transition and reapplies the matching AC plan if it is
+still selected. It does not continually rewrite the firmware.
+
+### What was verified
+
+On Fedora with an i5-13420H, the governor changed from `powersave` to
+`performance`, the energy preference from `balance_performance` to
+`performance`, and Intel P-State's minimum performance percentage from 10
+to 100. This is a policy setting, not CPU utilization. It can increase heat
+and power use. The long and short package power limits read 65 W and 115 W
+in both states. NVML reported a +100 MHz graphics offset. Returning to
+Balanced released the hold and offset. PNSense does not write CPU ratios,
+voltages or power limits.
+
+Check the three layers separately while plugged in.
+
+```sh
+cat /sys/firmware/acpi/platform_profile
+busctl --system get-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile ActiveProfileHolds
+cat /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
+journalctl --user -b -u pnsense-power.service
+journalctl -b -u pnsense-gpu.service
+```
+
+For an FPS comparison, repeat the same scene on AC at the same resolution,
+graphics settings and starting temperature. Record average FPS and 1% lows
+for Balanced, firmware Performance alone and combined Performance. To isolate
+the CPU policy, confirm that the firmware mode and GPU offset match between
+the last two runs. These checks establish profile behavior. They do not
+establish an FPS gain or parity with Windows.
 
 ## Graphics clock
 
@@ -76,3 +120,19 @@ The native WhisperMode control sequence uses the numeric value 45 even
 though a diagnostic string mentions 60. The Windows interface is not a
 guarantee of driver support on Linux. No Acer binaries or configuration
 files are needed to build or run PNSense.
+
+### Windows comparison
+
+Static analysis of NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256
+`77672fd3ea582902c11796337c39e4bce8ebaa4c093c638749bc480742672ba0`):
+
+- At `0x14000cee0`, the mode handler sends WMI setting `0x0b` with the mode
+  in the next byte. Performance is mode 4 (`0x040b`), also sent by PNSense
+  on this model. Mode 4 selects GPU level 2. REA `ev_ae1be4300502630aaec17aafc6a7d2892afb80c99f2b85d7175ca274a5a94e26`.
+- At `0x14000d160`, the GPU handler applies board-specific clock settings.
+  For the matching PCI entry in `Nitro ANV15-51.ini`, Extreme specifies
+  +100 MHz graphics and 0 MHz memory offset. REA `ev_b4cd1b767503a6eb7958d69dc361af0beb6fc4a5ce8242b9f0f7b59a07a18e37`.
+
+No direct CPU overclock was identified in these handlers. The firmware's
+internal behavior and Windows runtime power policy remain unverified.
+The Linux hold is a PNSense implementation choice.

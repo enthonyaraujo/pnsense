@@ -46,7 +46,8 @@ code are required to build or test PNSense.
 
 The Linux mapping derives from the V4 sensor IDs and the existing driver's
 support mask. SYS1 is omitted to avoid duplicating CPU RPM. Manual control
-of extra fans, fan curves and GPU overclocking remain unverified and disabled.
+of extra fans and custom fan curves remain unverified and disabled. A separate
+[GPU service](gpu-profiles.md) handles graphics offsets on verified hardware.
 A hardware check still needs a compatible machine with each optional channel
 and the PNSense Driver module loaded.
 

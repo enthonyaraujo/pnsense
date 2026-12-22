@@ -1,4 +1,4 @@
-# Ajustes da NVIDIA por perfil térmico
+# Energia do Linux e ajustes da NVIDIA por perfil térmico
 
 [English](gpu-profiles.md) · **Português (Brasil)**
 
@@ -6,12 +6,34 @@ A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10d
 
 | Nome na interface | Perfil do kernel | Comportamento adicional |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Solicita +100 MHz na GPU quando conectado à tomada |
+| Performance | `balanced-performance` | Solicita Desempenho no Linux e +100 MHz na GPU na tomada |
 | Balanced | `balanced` | Desfaz os ajustes do PNSense |
 | Quiet | `quiet` | Solicita WhisperMode na tomada, se disponível |
 | Eco | `low-power` | Solicita WhisperMode, se disponível. Na bateria, reduz brilho e volume e desliga a iluminação do teclado compatível |
 
-O modo térmico funciona de forma independente. Esses serviços mantêm o plano de energia do ambiente gráfico, os limites da CPU, as curvas das ventoinhas, o limite de potência da GPU e a frequência da VRAM.
+## Desempenho do Linux na tomada
+
+Na configuração acima, selecione **AC → Performance**. No Linux, esse perfil do firmware se chama `balanced-performance`. O TuneD do Fedora testado reconhecia `balanced`, `quiet` e `low-power`, mas ignorava `balanced-performance`. Por isso, a CPU podia continuar com uma política balanceada.
+
+O serviço da sessão solicita temporariamente `performance` pela API Power Profiles do D-Bus quando o plano salvo da tomada e o driver indicam Performance. A verificação ocorre a cada dois segundos, mesmo com a janela fechada. Trocar de plano, desconectar o carregador ou parar o serviço libera a solicitação. O gerenciador de energia decide a política efetiva. Se ele cancelar a solicitação, o PNSense respeita a escolha até você sair e entrar novamente no modo. Sem um provedor compatível em execução, o controle do firmware continua disponível. A instalação não adiciona outro gerenciador de energia.
+
+O TuneD pode redefinir o firmware para Balanced durante a troca de política. Nessa transição, o PNSense verifica uma vez se o plano da tomada continua selecionado e, se necessário, reaplica o perfil correspondente.
+
+### O que foi validado
+
+No Fedora com i5-13420H, o governador passou de `powersave` para `performance`, a preferência de energia passou de `balance_performance` para `performance` e o percentual mínimo de desempenho do Intel P-State passou de 10 para 100. Esse percentual define uma política de desempenho e não representa uso de CPU. O consumo elétrico e o aquecimento podem aumentar. Os limites de potência de longa e curta duração permaneceram em 65 W e 115 W. A NVML confirmou +100 MHz na GPU. A volta ao Balanced liberou a solicitação e o ajuste gráfico. O PNSense não escreve em multiplicadores, tensões ou limites de potência da CPU.
+
+Com o notebook na tomada, confira o firmware, a política de energia e a GPU separadamente.
+
+```sh
+cat /sys/firmware/acpi/platform_profile
+busctl --system get-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile ActiveProfileHolds
+cat /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
+journalctl --user -b -u pnsense-power.service
+journalctl -b -u pnsense-gpu.service
+```
+
+Para comparar FPS, repita a mesma cena na tomada com a mesma resolução, ajustes gráficos e temperatura inicial. Registre FPS médio e os 1% piores quadros (1% low) em Balanced, Performance só no firmware e Performance combinado. Para isolar o efeito da política da CPU, confirme que o perfil do firmware e o ajuste da GPU coincidem nos dois últimos testes. As verificações dos perfis não comprovam ganho de FPS nem paridade com o Windows.
 
 ## Frequência da GPU
 
@@ -33,3 +55,12 @@ O serviço do usuário `pnsense-power.service` só aplica estes recursos quando 
 ## Evidências de compatibilidade
 
 O modelo e o ajuste gráfico vêm da entrada PCI correspondente no NitroSense 5.2.84 para Windows x64 e da tabela de modos do serviço de hardware. Performance seleciona Extreme. Turbo é um modo distinto do firmware. A sequência nativa do WhisperMode usa 45, embora uma mensagem de diagnóstico mencione 60. A presença da interface no Windows não garante suporte no Linux. O PNSense dispensa binários e arquivos de configuração da Acer para compilar e executar.
+
+### Comparação com o Windows
+
+Análise estática do NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256 `77672fd3ea582902c11796337c39e4bce8ebaa4c093c638749bc480742672ba0`).
+
+- Em `0x14000cee0`, a rotina envia ao WMI o ajuste `0x0b` com o modo no byte seguinte. Performance corresponde ao modo 4 (`0x040b`), também enviado pelo PNSense neste modelo. O modo 4 seleciona o nível 2 da GPU. REA `ev_ae1be4300502630aaec17aafc6a7d2892afb80c99f2b85d7175ca274a5a94e26`.
+- Em `0x14000d160`, a rotina da GPU aplica frequências específicas da placa. Na entrada PCI correspondente em `Nitro ANV15-51.ini`, Extreme indica +100 MHz no núcleo gráfico e ajuste de 0 MHz na memória. REA `ev_b4cd1b767503a6eb7958d69dc361af0beb6fc4a5ce8242b9f0f7b59a07a18e37`.
+
+Não foi identificado overclock direto da CPU nessas rotinas. O comportamento interno do firmware e a política do Windows em execução permanecem sem validação. A solicitação temporária de Desempenho no Linux é uma decisão do PNSense.
