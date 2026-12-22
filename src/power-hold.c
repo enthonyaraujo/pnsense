@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "gpu-profile.h"
 
+#define APP_ID "io.github.enthonyaraujo.pnsense"
 #define PPD "org.freedesktop.UPower.PowerProfiles"
 #define LEGACY_PPD "net.hadess.PowerProfiles"
 
@@ -48,12 +49,98 @@ static void release(PowerHold *hold) {
     hold->held = FALSE;
 }
 
-static GDBusProxy *find_provider(GDBusConnection *bus, const char *name, const char *path) {
-    g_autoptr(GDBusProxy) proxy = g_dbus_proxy_new_sync(
-        bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START | G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
-        NULL, name, path, name, NULL, NULL);
-    g_autofree char *owner = proxy ? g_dbus_proxy_get_name_owner(proxy) : NULL;
-    return owner ? g_steal_pointer(&proxy) : NULL;
+static const struct {
+    const char *name, *path;
+} providers[] = {
+    {PPD, "/org/freedesktop/UPower/PowerProfiles"},
+    {LEGACY_PPD, "/net/hadess/PowerProfiles"},
+};
+
+static GDBusProxy *find_provider(GDBusConnection *bus, gboolean activate) {
+    /* Prefer either running API over starting another power manager. Only a
+     * Performance selection may wake a provider through its D-Bus service. */
+    for (int start = 0; start <= activate; start++) {
+        for (gsize i = 0; i < G_N_ELEMENTS(providers); i++) {
+            const char *name = providers[i].name;
+            if (start) {
+                g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+                    bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "StartServiceByName", g_variant_new("(su)", name, 0u), G_VARIANT_TYPE("(u)"),
+                    G_DBUS_CALL_FLAGS_NONE, 4000, NULL, NULL);
+                if (!reply)
+                    continue;
+            }
+            g_autoptr(GDBusProxy) proxy = g_dbus_proxy_new_sync(
+                bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START | G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
+                NULL, name, providers[i].path, name, NULL, NULL);
+            g_autofree char *owner = proxy ? g_dbus_proxy_get_name_owner(proxy) : NULL;
+            if (owner)
+                return g_steal_pointer(&proxy);
+        }
+    }
+    return NULL;
+}
+
+static gboolean offers_service(GDBusConnection *bus) {
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "ListActivatableNames", NULL, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+    if (!reply)
+        return FALSE;
+    g_auto(GStrv) names = NULL;
+    g_variant_get(reply, "(^as)", &names);
+    return g_strv_contains((const char *const *)names, PPD) ||
+           g_strv_contains((const char *const *)names, LEGACY_PPD);
+}
+
+void power_hold_diagnose(char *summary, gsize size) {
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    g_autoptr(GDBusProxy) proxy = bus ? find_provider(bus, FALSE) : NULL;
+    if (!proxy) {
+        g_strlcpy(summary, !bus ? "Linux · System bus unavailable" :
+                  offers_service(bus) ? "Linux · PowerProfiles inactive. AC Performance requests activation." :
+                  "Linux · No PowerProfiles service. Firmware control only.", size);
+        return;
+    }
+    g_autoptr(GVariant) reply = g_dbus_proxy_call_sync(
+        proxy, "org.freedesktop.DBus.Properties.GetAll",
+        g_variant_new("(s)", g_dbus_proxy_get_interface_name(proxy)),
+        G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, NULL);
+    if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(a{sv})"))) {
+        g_strlcpy(summary, "Linux · Unable to read PowerProfiles", size);
+        return;
+    }
+
+    g_autoptr(GVariant) props = g_variant_get_child_value(reply, 0);
+    const char *active = "unknown", *driver = "PowerProfiles", *degraded = "";
+    g_variant_lookup(props, "ActiveProfile", "&s", &active);
+    g_variant_lookup(props, "PerformanceDegraded", "&s", &degraded);
+    g_autoptr(GVariant) profiles = g_variant_lookup_value(props, "Profiles", G_VARIANT_TYPE("aa{sv}"));
+    g_autoptr(GVariant) holds = g_variant_lookup_value(props, "ActiveProfileHolds", G_VARIANT_TYPE("aa{sv}"));
+    gboolean available = FALSE, held = FALSE;
+    for (gsize i = 0; profiles && i < g_variant_n_children(profiles); i++) {
+        g_autoptr(GVariant) item = g_variant_get_child_value(profiles, i);
+        const char *profile;
+        if (!g_variant_lookup(item, "Profile", "&s", &profile))
+            continue;
+        if (g_str_equal(profile, active) && !g_variant_lookup(item, "Driver", "&s", &driver))
+            g_variant_lookup(item, "CpuDriver", "&s", &driver);
+        if (g_str_equal(profile, "performance"))
+            available = TRUE;
+    }
+    for (gsize i = 0; holds && i < g_variant_n_children(holds); i++) {
+        g_autoptr(GVariant) item = g_variant_get_child_value(holds, i);
+        const char *app, *profile;
+        if (g_variant_lookup(item, "ApplicationId", "&s", &app) && g_str_equal(app, APP_ID) &&
+            g_variant_lookup(item, "Profile", "&s", &profile) && g_str_equal(profile, "performance"))
+            held = TRUE;
+    }
+    g_snprintf(summary, size, "Linux · %s (%s)\nPerformance · %s%s%s",
+               active, g_str_equal(driver, "tuned") ? "TuneD" : driver,
+               held ? (g_str_equal(active, "performance") ? "held by PNSense" : "request overridden") :
+               !profiles ? "availability unknown" : !available ? "unavailable" :
+               !holds ? "available, hold unknown" : "available, no PNSense hold",
+               *degraded ? " · " : "", degraded);
 }
 
 /* Return whether TuneD may have changed the firmware profile, even if
@@ -69,9 +156,7 @@ static gboolean request_performance(PowerHold *hold) {
         G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, NULL);
     if (!bus)
         return FALSE;
-    hold->proxy = find_provider(bus, PPD, "/org/freedesktop/UPower/PowerProfiles");
-    if (!hold->proxy)
-        hold->proxy = find_provider(bus, LEGACY_PPD, "/net/hadess/PowerProfiles");
+    hold->proxy = find_provider(bus, TRUE);
     if (!hold->proxy) {
         g_message("No running power profiles service. Keeping firmware-only control.");
         return FALSE;
@@ -81,7 +166,7 @@ static gboolean request_performance(PowerHold *hold) {
     g_autoptr(GError) error = NULL;
     g_autoptr(GVariant) reply = g_dbus_proxy_call_sync(
         hold->proxy, "HoldProfile", g_variant_new("(sss)", "performance",
-        "PNSense Performance on AC", "io.github.enthonyaraujo.pnsense"),
+        "PNSense Performance on AC", APP_ID),
         G_DBUS_CALL_FLAGS_NO_AUTO_START, 4000, NULL, &error);
     if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(u)"))) {
         g_message("Performance request unavailable: %s", error ? error->message : "unexpected reply");

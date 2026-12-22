@@ -19,6 +19,14 @@ O serviço de sessão `pnsense-power.service` pede Desempenho pela interface Pow
 
 O TuneD pode redefinir temporariamente o perfil Acer ao trocar a política do Linux. O PNSense confere o perfil após a troca e mais uma vez após 650 ms. Consulte o registro do serviço de sessão para confirmar a solicitação. Se o provedor estiver ausente, recusar o pedido ou priorizar Economia de energia, o controle do firmware continua disponível. A solicitação do Linux exige o perfil `balanced-performance` do driver PNSense. O ajuste da GPU continua restrito à placa validada.
 
+### Configuração automática
+
+Os pacotes para Ubuntu 26.04 e Arch Rolling solicitam `power-profiles-daemon` ou um provedor compatível. No Fedora 45, o pacote aceita o TuneD com `tuned-ppd` ou outro provedor de PowerProfiles. O PNSense procura primeiro um serviço ativo nas duas interfaces D-Bus compatíveis. Ao selecionar Performance na tomada, ele pode iniciar um provedor inativo pelo D-Bus. Abrir o diagnóstico não inicia o provedor.
+
+**Settings → Driver → Power profiles** mostra separadamente os perfis atuais da Acer e do Linux. **Held by PNSense** confirma uma solicitação ativa de Desempenho pelo aplicativo. **Available, no PNSense hold** indica que o Linux oferece Desempenho e o aplicativo está sem solicitação ativa. Uma mudança manual ou um pedido de economia de energia pode ter prioridade. Use **Refresh diagnostics** para consultar os dois perfis novamente.
+
+Um serviço mascarado, um gerenciador sem a API PowerProfiles (como o TLP isolado) ou hardware sem Desempenho no Linux pode limitar o controle ao firmware. O PNSense preserva os outros gerenciadores e a política de CPU do sistema.
+
 ### CPU e ventoinhas
 
 **O modo combinado pode aumentar a temperatura e o ruído.** No Fedora testado, o TuneD em Desempenho assume a política da CPU. O PNSense respeita essa escolha e não consegue aplicar a preferência de eficiência a 78 °C enquanto o governador estiver em `performance`. Se houver limitação térmica, volte a **Balanced**.

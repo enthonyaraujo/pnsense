@@ -23,6 +23,14 @@ The user service `pnsense-power.service` requests Performance through the PowerP
 
 TuneD can temporarily reset the Acer profile when switching Linux policies. PNSense checks the profile after the switch and again after 650 ms. Check the user service log for confirmation. If the provider is missing, denies the request or prioritizes Power Saver, firmware controls remain available. The Linux request requires the PNSense driver's `balanced-performance` mode. The GPU offset remains limited to the verified board.
 
+### Automatic setup
+
+The Ubuntu 26.04 and Arch Rolling packages request `power-profiles-daemon` or a compatible provider. Fedora 45 accepts TuneD through `tuned-ppd` or another PowerProfiles provider. PNSense first looks for a running service on either supported D-Bus interface. When you select AC Performance, it can start an idle provider through D-Bus. Opening diagnostics never starts the provider.
+
+**Settings → Driver → Power profiles** shows the current Acer and Linux profiles separately. **Held by PNSense** confirms an active Performance request from the app. **Available, no PNSense hold** means Linux supports Performance but the app has no active request. A manual change or a competing power-saving request may take priority. Use **Refresh diagnostics** to read both profiles again.
+
+A masked service, a power manager without the PowerProfiles API (such as standalone TLP) or hardware that lacks Linux Performance can limit control to the firmware. PNSense does not disable other managers or force a CPU governor.
+
 ### CPU and fan behavior
 
 **Combined operation may increase temperature and fan noise.** On the tested Fedora system, TuneD controls CPU policy in Performance. PNSense respects that choice and cannot apply its 78 °C efficiency preference while the governor is `performance`. Return to **Balanced** if thermal throttling occurs.

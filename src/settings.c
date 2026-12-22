@@ -2,6 +2,7 @@
 
 #include "settings.h"
 #include "driver.h"
+#include "power-hold.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@ struct SettingsDrawer {
     /* Driver tab */
     GtkWidget *drv_state_lbl;
     GtkWidget *drv_details_lbl;
+    GtkWidget *drv_power_lbl;
     GtkWidget *drv_hw_values[6];
     GtkWidget *drv_extra_fans_key;
     GtkWidget *drv_summary_lbl;
@@ -771,6 +773,11 @@ static void update_driver_ui(SettingsDrawer *sd) {
         d->helper_available ? "available" : "missing");
     gtk_label_set_text(GTK_LABEL(sd->drv_details_lbl), details);
 
+    g_autofree char *power = g_strdup_printf("Acer · %s (%s)\n%s",
+        *s->profile ? s->profile : "unknown", s->ac == 1 ? "AC" : s->ac == 0 ? "Battery" : "unknown",
+        d->power_summary);
+    gtk_label_set_text(GTK_LABEL(sd->drv_power_lbl), power);
+
     char cpu_f[24], igpu_f[24], dgpu_f[24], health_buf[16], bat_line[96];
     if (s->freq_mhz[0] > 0) g_snprintf(cpu_f, sizeof(cpu_f), "%d MHz", s->freq_mhz[0]);
     else g_strlcpy(cpu_f, "--", sizeof(cpu_f));
@@ -844,6 +851,7 @@ static void diag_thread(GTask *task, gpointer source, gpointer task_data, GCance
     (void)cancellable;
     DriverDiagnostics *d = g_new0(DriverDiagnostics, 1);
     driver_diagnose(d);
+    power_hold_diagnose(d->power_summary, sizeof(d->power_summary));
     g_task_return_pointer(task, d, g_free);
 }
 
@@ -1161,6 +1169,16 @@ static GtkWidget *build_driver_tab(SettingsDrawer *sd) {
     sd->drv_guidance_lbl = s_label("", "subtle");
     gtk_label_set_wrap(GTK_LABEL(sd->drv_guidance_lbl), TRUE);
     s_add(status, sd->drv_guidance_lbl);
+
+    GtkWidget *power = s_box(GTK_ORIENTATION_VERTICAL, 5);
+    gtk_widget_add_css_class(power, "driver-card");
+    s_add(root, power);
+    s_add(power, s_label("Power profiles", "section-title"));
+    sd->drv_power_lbl = s_label("Checking power profiles…", NULL);
+    gtk_label_set_wrap(GTK_LABEL(sd->drv_power_lbl), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(sd->drv_power_lbl), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(sd->drv_power_lbl), TRUE);
+    s_add(power, sd->drv_power_lbl);
 
     GtkWidget *hardware = s_box(GTK_ORIENTATION_VERTICAL, 7);
     gtk_widget_add_css_class(hardware, "driver-card");

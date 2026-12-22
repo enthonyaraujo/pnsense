@@ -30,6 +30,8 @@ Selecione **AC** para uso na tomada ou **Battery** para uso na bateria. O perfil
 
 Selecione **AC → Performance** para ativar o perfil térmico da Acer e solicitar **Desempenho** no Linux ao mesmo tempo. Após atualizar, clique em Performance uma vez, mesmo se o botão já estiver marcado. No Nitro ANV15-51 com a RTX 3050 validada, o ajuste de +100 MHz continua independente. O modo combinado pode aumentar a temperatura e a rotação das ventoinhas. Veja [como conferir os dois perfis e o controle térmico](docs/gpu-profiles.pt-BR.md).
 
+Em **Settings → Driver → Power profiles**, confira o perfil da Acer, o modo ativo do Linux e se o PNSense mantém a solicitação de Desempenho. Use **Refresh diagnostics** após trocar de modo.
+
 ## Configurações de hardware
 
 Clique na engrenagem e abra **Hardware**. No Nitro ANV15-51, você pode limitar a carga a 80%, desligar a iluminação do teclado após 30 segundos de inatividade e iniciar a calibração da bateria na tomada. Outros modelos podem oferecer limite de carga via USB, som de inicialização, LCD Override ou CoolBoost.

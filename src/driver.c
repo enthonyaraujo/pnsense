@@ -831,6 +831,25 @@ static void ensure_daemon_thread(GTask *task, gpointer source, gpointer task_dat
     g_spawn_sync(NULL, reload_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &st, NULL);
 
+    /* enable --now does not replace an already running, upgraded binary.
+     * Restart only our obsolete process, preserving other sessions' holds. */
+    char *pid_argv[] = {sctl, "--user", "show", "-p", "MainPID", "--value", "pnsense-power.service", NULL};
+    g_autofree char *pid = NULL;
+    if (g_spawn_sync(NULL, pid_argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
+                     NULL, NULL, &pid, NULL, &st, NULL) && st == 0 && pid) {
+        g_strstrip(pid);
+        if (*pid && strspn(pid, "0123456789") == strlen(pid)) {
+            g_autofree char *link = g_strdup_printf("/proc/%s/exe", pid);
+            g_autofree char *running = g_file_read_link(link, NULL);
+            g_autofree char *obsolete = g_strconcat(exe, " (deleted)", NULL);
+            if (g_strcmp0(running, obsolete) == 0) {
+                char *restart[] = {sctl, "--user", "try-restart", "pnsense-power.service", NULL};
+                g_spawn_sync(NULL, restart, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                             NULL, NULL, NULL, NULL, &st, NULL);
+            }
+        }
+    }
+
     char *enable_argv[] = {sctl, "--user", "enable", "--now", "pnsense-power.service", NULL};
     g_spawn_sync(NULL, enable_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &st, NULL);

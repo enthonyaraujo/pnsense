@@ -30,6 +30,8 @@ Select **AC** or **Battery**, then choose a profile for that power source. The c
 
 Select **AC → Performance** to activate the Acer thermal profile and request **Performance** in Linux at the same time. After upgrading, click Performance once even if already selected. On the Nitro ANV15-51 with the verified RTX 3050, the +100 MHz offset remains independent. Combined operation may increase temperatures and fan speeds. See [how to check both profiles and thermal control](docs/gpu-profiles.md).
 
+In **Settings → Driver → Power profiles**, check the Acer profile, the active Linux mode and whether PNSense holds Performance. Use **Refresh diagnostics** after switching modes.
+
 ## Hardware settings
 
 Open the gear icon and select **Hardware**. On the Nitro ANV15-51 you can limit charging to 80%, set the keyboard backlight to turn off after 30 seconds and start battery calibration while connected to AC. Other models may also expose USB charging cutoff, boot sound, LCD override or CoolBoost.

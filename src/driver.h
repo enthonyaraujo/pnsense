@@ -66,6 +66,7 @@ typedef struct {
     DriverState state;
     char summary[256];
     char guidance[512];
+    char power_summary[320];
     char kernel_log_excerpt[512];
 } DriverDiagnostics;
 

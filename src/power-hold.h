@@ -16,3 +16,6 @@ typedef struct {
 
 void power_hold_sync(PowerHold *hold, gboolean restore);
 void power_hold_clear(PowerHold *hold);
+
+/* Read-only snapshot for the Driver tab. Call off the GTK thread. */
+void power_hold_diagnose(char *summary, gsize size);

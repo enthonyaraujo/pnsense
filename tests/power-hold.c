@@ -9,6 +9,7 @@
 
 #define NAME "org.freedesktop.UPower.PowerProfiles"
 #define PATH "/org/freedesktop/UPower/PowerProfiles"
+#define LEGACY "net.hadess.PowerProfiles"
 #define PERF "balanced-performance"
 #define PLATFORM "/sys/class/platform-profile/platform-profile-0"
 #define DRIVER "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/platform-profile"
@@ -19,10 +20,12 @@ static const char xml[] =
     "<arg type='u' direction='out'/></method>"
     "<method name='ReleaseProfile'><arg type='u'/></method>"
     "<property name='ActiveProfile' type='s' access='read'/>"
+    "<property name='Profiles' type='aa{sv}' access='read'/>"
+    "<property name='ActiveProfileHolds' type='aa{sv}' access='read'/>"
     "<signal name='ProfileReleased'><arg type='u'/></signal>"
     "</interface></node>";
 
-static gint requests, releases, deny, conflict;
+static gint requests, releases, deny, conflict, unsupported;
 static const char *root;
 
 static void put(const char *file, const char *value) {
@@ -61,6 +64,15 @@ static void method(GDBusConnection *bus, const char *sender, const char *path,
 static GVariant *property(GDBusConnection *bus, const char *sender, const char *path,
                           const char *iface, const char *key, GError **error, gpointer data) {
     (void)bus; (void)sender; (void)path; (void)iface; (void)error; (void)data;
+    if (g_str_equal(key, "Profiles"))
+        return g_variant_new_parsed(g_atomic_int_get(&unsupported) ?
+            "[{'Profile': <'balanced'>, 'Driver': <'tuned'>}]" :
+            "[{'Profile': <'performance'>, 'Driver': <'tuned'>}]");
+    if (g_str_equal(key, "ActiveProfileHolds"))
+        return g_variant_new_parsed(g_atomic_int_get(&unsupported) ? "@aa{sv} []" :
+            "[{'Profile': <'performance'>, 'ApplicationId': <'io.github.enthonyaraujo.pnsense'>}]");
+    if (g_atomic_int_get(&unsupported))
+        return g_variant_new_string("balanced");
     g_assert_cmpstr(key, ==, "ActiveProfile");
     return g_variant_new_string(g_atomic_int_get(&conflict) ? "power-saver" : "performance");
 }
@@ -73,14 +85,20 @@ static gpointer provider(gpointer data) {
     g_assert_nonnull(bus);
     g_autoptr(GDBusNodeInfo) info = g_dbus_node_info_new_for_xml(xml, NULL);
     static const GDBusInterfaceVTable table = {.method_call = method, .get_property = property};
-    guint id = g_dbus_connection_register_object(bus, PATH, info->interfaces[0], &table, NULL, NULL, NULL);
+    /* The cold-start fixture only exports the older D-Bus API. */
+    if (!data) {
+        g_free(info->interfaces[0]->name);
+        info->interfaces[0]->name = g_strdup(LEGACY);
+    }
+    guint id = g_dbus_connection_register_object(bus, data ? PATH : "/net/hadess/PowerProfiles", info->interfaces[0], &table, NULL, NULL, NULL);
     g_assert_cmpuint(id, >, 0);
     g_autoptr(GVariant) result = g_dbus_connection_call_sync(
         bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-        "RequestName", g_variant_new("(su)", NAME, 0u), G_VARIANT_TYPE("(u)"),
+        "RequestName", g_variant_new("(su)", data ? NAME : LEGACY, 0u), G_VARIANT_TYPE("(u)"),
         G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
     g_assert_nonnull(result);
-    g_async_queue_push(data, g_main_loop_ref(loop));
+    if (data)
+        g_async_queue_push(data, g_main_loop_ref(loop));
     g_main_loop_run(loop);
     g_dbus_connection_unregister_object(bus, id);
     g_main_context_pop_thread_default(context);
@@ -132,6 +150,9 @@ static void test_hold(void) {
     g_test_dbus_up(daemon);
     g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address(daemon), TRUE);
     PowerHold hold = {.last_ac = -1};
+    char summary[320];
+    power_hold_diagnose(summary, sizeof(summary));
+    g_assert_nonnull(strstr(summary, "No PowerProfiles"));
     power_hold_sync(&hold, TRUE);
     g_assert_false(hold.held); /* No provider */
     power_hold_clear(&hold);
@@ -139,6 +160,11 @@ static void test_hold(void) {
     g_autoptr(GAsyncQueue) ready = g_async_queue_new();
     GThread *thread = g_thread_new("profiles", provider, ready);
     g_autoptr(GMainLoop) loop = g_async_queue_pop(ready);
+    g_atomic_int_set(&unsupported, TRUE);
+    power_hold_diagnose(summary, sizeof(summary));
+    g_assert_nonnull(strstr(summary, "balanced (TuneD)"));
+    g_assert_nonnull(strstr(summary, "unavailable"));
+    g_atomic_int_set(&unsupported, FALSE);
     put("/pnsense/power_plans.ini", "[power_plans]\nac=balanced-performance\nbattery=low-power\n");
     power_hold_sync(&hold, TRUE);
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 0); /* pre-upgrade plan */
@@ -146,6 +172,8 @@ static void test_hold(void) {
     power_hold_sync(&hold, FALSE);
     g_assert_true(hold.held);
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
+    power_hold_diagnose(summary, sizeof(summary));
+    g_assert_nonnull(strstr(summary, "held by PNSense"));
     put(PLATFORM "/profile", "balanced\n"); /* delayed TuneD callback */
     drain_for(750);
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
@@ -183,6 +211,8 @@ static void test_hold(void) {
     g_assert_cmpint(g_atomic_int_get(&requests), ==, 4);
     g_atomic_int_set(&deny, FALSE);
     g_atomic_int_set(&conflict, TRUE);
+    power_hold_diagnose(summary, sizeof(summary));
+    g_assert_nonnull(strstr(summary, "request overridden"));
     select_plan(PERF);
     power_hold_sync(&hold, FALSE);
     g_assert_false(hold.held);
@@ -208,11 +238,34 @@ static void test_hold(void) {
     g_thread_join(thread);
     g_clear_object(&bus);
     g_test_dbus_down(daemon);
+    /* A fresh installation may have an activatable but idle service. */
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    g_autofree char *quoted = g_shell_quote(exe);
+    g_autofree char *quoted_root = g_shell_quote(root);
+    g_autofree char *service = g_strdup_printf(
+        "[D-BUS Service]\nName=" LEGACY "\nExec=%s --provider %s\n", quoted, quoted_root);
+    put("/" LEGACY ".service", service);
+    g_clear_object(&daemon);
+    daemon = g_test_dbus_new(G_TEST_DBUS_NONE);
+    g_test_dbus_add_service_dir(daemon, root);
+    g_test_dbus_up(daemon);
+    g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address(daemon), TRUE);
+    power_hold_diagnose(summary, sizeof(summary));
+    g_assert_nonnull(strstr(summary, "inactive"));
+    power_hold_sync(&hold, TRUE);
+    g_assert_true(hold.held);
+    power_hold_clear(&hold);
+    g_test_dbus_down(daemon);
     sense_set_root(NULL);
     g_assert_cmpint(nftw(root, remove_fixture, 16, FTW_DEPTH | FTW_PHYS), ==, 0);
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && g_str_equal(argv[1], "--provider")) {
+        root = argv[2];
+        provider(NULL);
+        return 0;
+    }
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/power/desktop-performance", test_hold);
     return g_test_run();
