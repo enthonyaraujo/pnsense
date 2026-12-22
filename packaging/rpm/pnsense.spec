@@ -20,7 +20,8 @@ BuildRequires:  desktop-file-utils
 BuildRequires:  appstream
 
 Requires:       gtk4 >= 4.8
-Requires:       polkit
+Requires:       polkit, systemd
+Requires:       (tuned-ppd or ppd-service or power-profiles-daemon)
 Requires:       dkms, gcc, make, kmod, shadow-utils
 Recommends:     kernel-devel-matched
 

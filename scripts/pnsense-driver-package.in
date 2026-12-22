@@ -223,6 +223,12 @@ start_driver_service() {
     fi
     systemctl daemon-reload
     systemctl start pnsense-driver.service
+    # An upgrade replaces the executable while the old process can remain live.
+    local pid
+    pid=$(systemctl show -p MainPID --value pnsense-gpu.service) || return 0
+    if [[ "$pid" =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe") == */"pnsense-gpu (deleted)" ]]; then
+        systemctl try-restart pnsense-gpu.service
+    fi
 }
 
 remove_rules() {
