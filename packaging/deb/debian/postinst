@@ -6,6 +6,9 @@ if [ "$1" = configure ]; then
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || :
         deb-systemd-invoke start pnsense-driver.service || :
+        if [ -n "${2:-}" ] && systemctl is-active --quiet pnsense-gpu.service; then
+            deb-systemd-invoke restart pnsense-gpu.service || :
+        fi
     fi
 fi
 

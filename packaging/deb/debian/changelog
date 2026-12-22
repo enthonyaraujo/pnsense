@@ -1,3 +1,10 @@
+pnsense (0.3.0-1) unstable; urgency=medium
+
+  * Pair AC Performance with Linux power profiles and add Driver diagnostics.
+  * Restore per-profile fan settings and respect Linux CPU policy.
+
+ -- Enthony Araujo <enthonyaraujo@users.noreply.github.com>  Tue, 22 Dec 2026 19:15:00 -0300
+
 pnsense (0.2.0-1) unstable; urgency=medium
 
   * Add automatic themes, the PN icon and a visual RGB editor.

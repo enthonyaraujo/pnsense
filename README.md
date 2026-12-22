@@ -28,7 +28,9 @@ Select **AC** or **Battery**, then choose a profile for that power source. The c
 
 ![Battery profile selection with Eco and Balanced on an Acer Nitro](docs/images/power.png)
 
-See [NVIDIA and Eco adjustments](docs/gpu-profiles.md) for model-specific behavior.
+Select **AC → Performance** to activate the Acer thermal profile and request **Performance** in Linux at the same time. After upgrading, click Performance once even if already selected. On the Nitro ANV15-51 with the verified RTX 3050, the +100 MHz offset remains independent. Combined operation may increase temperatures and fan speeds. See [how to check both profiles and thermal control](docs/gpu-profiles.md).
+
+In **Settings → Driver → Power profiles**, check the Acer profile, the active Linux mode and whether PNSense holds Performance. Use **Refresh diagnostics** after switching modes.
 
 ## Hardware settings
 

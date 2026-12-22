@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "adaptive.h"
 #include "backend.h"
 #include "driver.h"
 #include "gpu-profile.h"
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void write_mock_file(const char *root, const char *rel, const char *content) {
     g_autofree char *full = g_strconcat(root, rel, NULL);
@@ -252,7 +254,7 @@ static void test_hardware_discovery_and_sensors(void) {
     rm_rf(root);
 }
 
-static void test_writes_validation_and_permissions(void) {
+static void test_writes_validation_and_permissions(gconstpointer config_dir) {
     g_autofree char *root = make_mock_root();
     setup_full_nitro_mock(root);
     sense_set_root(root);
@@ -326,13 +328,11 @@ static void test_writes_validation_and_permissions(void) {
     g_assert_no_error(err);
 
     /* Persistent AC/Battery power plans & per-source filtering */
-    g_autofree char *cfg_dir = g_build_filename(root, "cfg", NULL);
-    g_setenv("PNSENSE_CONFIG_DIR", cfg_dir, TRUE);
     char ac_p[64], bat_p[64];
     sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
     g_assert_cmpstr(ac_p, ==, "");
     g_assert_cmpstr(bat_p, ==, "");
-    write_mock_file(cfg_dir, "/opensense/power_plans.ini", "[power_plans]\nac=quiet\nbattery=balanced\n");
+    write_mock_file(config_dir, "/opensense/power_plans.ini", "[power_plans]\nac=quiet\nbattery=balanced\n");
     sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
     g_assert_cmpstr(ac_p, ==, "quiet");
     g_assert_cmpstr(bat_p, ==, "balanced");
@@ -352,7 +352,7 @@ static void test_writes_validation_and_permissions(void) {
     sense_load_power_plans(ac_p, sizeof(ac_p), bat_p, sizeof(bat_p));
     g_assert_cmpstr(ac_p, ==, "balanced-performance");
     g_assert_cmpstr(bat_p, ==, "low-power");
-    g_unsetenv("PNSENSE_CONFIG_DIR");
+    rm_rf(config_dir);
 
     /* Read-only permission rejection */
     g_autofree char *fan_file = g_strconcat(root, "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", NULL);
@@ -521,11 +521,7 @@ static void test_missing_driver_kernel_mismatch_and_legacy_profile(void) {
     rm_rf(root);
 }
 
-static void test_gpu_board_and_profile(void) {
-    g_autofree char *root = g_dir_make_tmp("pnsense-gpu-XXXXXX", NULL);
-    g_assert_nonnull(root);
-    const char *profile = "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/"
-                          "platform-profile/platform-profile-0/profile";
+static void setup_verified_board(const char *root) {
     write_mock_file(root, "/sys/class/dmi/id/sys_vendor", "Acer\n");
     write_mock_file(root, "/sys/class/dmi/id/product_name", "Nitro ANV15-51\n");
     write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n");
@@ -534,6 +530,14 @@ static void test_gpu_board_and_profile(void) {
     write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_vendor", "0x1025\n");
     g_assert_null(gpu_find_board(root));
     write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/subsystem_device", "0x171e\n");
+}
+
+static void test_gpu_board_and_profile(void) {
+    g_autofree char *root = g_dir_make_tmp("pnsense-gpu-XXXXXX", NULL);
+    g_assert_nonnull(root);
+    const char *profile = "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/"
+                          "platform-profile/platform-profile-0/profile";
+    setup_verified_board(root);
     g_autofree char *board = gpu_find_board(root);
     g_assert_nonnull(board);
     g_assert_false(gpu_is_awake(board));
@@ -542,6 +546,8 @@ static void test_gpu_board_and_profile(void) {
     write_mock_file(root, "/sys/bus/pci/devices/0000:02:00.0/power/runtime_status", "active\n");
     g_assert_true(gpu_is_awake(board));
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_DEFAULT);
+    write_mock_file(root, profile, "balanced\n");
+    g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_BALANCED);
     write_mock_file(root, profile, "balanced-performance\n");
     g_assert_cmpint(gpu_read_mode(root, 1), ==, GPU_PERFORMANCE);
     g_assert_cmpint(gpu_read_mode(root, 0), ==, GPU_DEFAULT);
@@ -586,6 +592,224 @@ static int write_offset(void *device, int value) {
     return 0;
 }
 
+static void check_plan_and_offset(const char *root, ClockState *state, FakeClock *gpu,
+                                  GpuMode expected, int mhz) {
+    ClockControl control = {gpu, read_offset, write_offset};
+    GpuMode mode = gpu_read_mode(root, sense_read_ac_online());
+    g_assert_cmpint(mode, ==, expected);
+    g_assert_true(gpu_sync_clock(state, &control, mode == GPU_PERFORMANCE));
+    g_assert_cmpint(gpu->range.current, ==, mhz);
+}
+
+static void link_firmware_profile(const char *root) {
+    /* The user daemon and the GPU service see the same firmware attribute. */
+    g_autofree char *profile = g_build_filename(root, "sys/class/platform-profile",
+                                               "platform-profile-0/profile", NULL);
+    g_autofree char *dir = g_build_filename(root, "sys/module/pnsense/drivers/platform:acer-wmi",
+                                           "acer-wmi/platform-profile/platform-profile-0", NULL);
+    g_assert_cmpint(g_mkdir_with_parents(dir, 0755), ==, 0);
+    g_autofree char *attr = g_build_filename(dir, "profile", NULL);
+    g_assert_cmpint(symlink(profile, attr), ==, 0);
+}
+
+static void check_fans(const char *expected) {
+    g_autofree char *attr = g_strconcat(sense_get_root(), "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", NULL);
+    g_autofree char *pair = NULL;
+    g_assert_true(g_file_get_contents(attr, &pair, NULL, NULL));
+    g_assert_cmpstr(g_strstrip(pair), ==, expected);
+}
+
+static void test_fan_plans(gconstpointer config_dir) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    setup_verified_board(root);
+    link_firmware_profile(root);
+    write_mock_file(root, "/sys/module/pnsense/initstate", "live\n");
+    write_mock_file(root, "/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed", "0,0\n");
+    sense_set_root(root);
+    const char *perf = "balanced-performance";
+    g_assert_true(sense_set_fans(0, 75, NULL));
+    g_assert_true(sense_save_fan_plan(1, "balanced", 0, 75, NULL));
+    g_assert_false(sense_save_fan_plan(1, "balanced", 0, 90, NULL));
+    g_assert_true(sense_set_profile(perf, NULL));
+    g_assert_true(sense_apply_fan_plan(1, perf, FALSE, NULL));
+    check_fans("0,0");
+    g_assert_true(sense_set_fans(100, 100, NULL));
+    g_assert_true(sense_save_fan_plan(1, perf, 100, 100, NULL));
+    g_assert_true(sense_save_power_plan(TRUE, perf, NULL));
+    g_assert_true(sense_apply_fan_plan(1, "balanced", TRUE, NULL));
+    check_fans("100,100"); /* Ignore an outdated request. */
+    g_assert_true(sense_set_profile("balanced", NULL));
+    g_assert_true(sense_apply_fan_plan(1, "balanced", FALSE, NULL));
+    check_fans("0,75");
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "0\n");
+    g_assert_true(sense_apply_fan_plan(0, "balanced", TRUE, NULL));
+    check_fans("0,0");
+    int last_ac = 0;
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "1\n");
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_fans("100,100");
+    g_assert_true(sense_set_fans(65, 0, NULL));
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_fans("65,0");
+    write_mock_file(config_dir, "/pnsense/power_plans.ini", "[fans_ac]\nbalanced-performance=49,99\n");
+    g_assert_false(sense_apply_fan_plan(1, perf, TRUE, NULL));
+    check_fans("65,0");
+    rm_rf(config_dir);
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+#define CPU_DIR "/sys/devices/system/cpu/"
+#define POLICY CPU_DIR "cpufreq/policy"
+#define EPP_FILE "/energy_performance_preference"
+
+static void check_epp(const char *root, const char *expected) {
+    for (int i = 0; i < 12; ++i) {
+        g_autofree char *path = g_strdup_printf("%s" POLICY "%d" EPP_FILE, root, i);
+        g_autofree char *value = NULL;
+        g_assert_true(g_file_get_contents(path, &value, NULL, NULL));
+        g_assert_cmpstr(g_strstrip(value), ==, expected);
+    }
+}
+
+static void test_adaptive_cpu(void) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    write_mock_file(root, "/run/pnsense-gpu/cpu-policies", "0");
+    write_mock_file(root, CPU_DIR "online", "0-11");
+    write_mock_file(root, CPU_DIR "intel_pstate/status", "active");
+    write_mock_file(root, "/sys/devices/platform/coretemp.0/hwmon/hwmon8/temp1_label", "Package id 0");
+    write_mock_file(root, "/sys/devices/platform/coretemp.0/hwmon/hwmon8/temp1_input", "79500\n");
+    g_assert_cmpint(cpu_package_temp(), ==, 79);
+    for (int i = 0; i < 12; ++i) {
+        g_autofree char *path = g_strdup_printf(POLICY "%d", i);
+        g_autofree char *base = g_strconcat(root, path, NULL);
+        write_mock_file(base, "/scaling_driver", "intel_pstate");
+        write_mock_file(base, "/scaling_governor", "powersave");
+        write_mock_file(base, EPP_FILE, "balance_performance");
+    }
+    CpuPolicy p = {0};
+    const gint64 sec = G_USEC_PER_SEC;
+    /* Replay the ANV15-51 game trace. A busy RTX must not force the
+     * processor to performance, even when the package initially looks cool. */
+    for (int i = 0; i < 8; ++i)
+        cpu_policy_sync(&p, TRUE, 74, i * sec);
+    check_epp(root, "balance_performance");
+    const int trace[] = {91, 76, 100, 96, 63};
+    for (guint i = 0; i < G_N_ELEMENTS(trace); ++i) {
+        cpu_policy_sync(&p, TRUE, trace[i], (8 + i) * sec);
+        check_epp(root, "balance_power");
+    }
+    /* The cool period resets on a single warm reading. */
+    cpu_policy_sync(&p, TRUE, 71, 31 * sec);
+    cpu_policy_sync(&p, TRUE, 70, 32 * sec);
+    cpu_policy_sync(&p, TRUE, 70, 52 * sec - 1);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, TRUE, 70, 52 * sec);
+    check_epp(root, "balance_performance");
+    cpu_policy_sync(&p, TRUE, 77, 54 * sec);
+    check_epp(root, "balance_performance");
+    cpu_policy_sync(&p, TRUE, 78, 55 * sec);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, TRUE, -1, 56 * sec);
+    check_epp(root, "balance_performance");
+    cpu_policy_sync(&p, TRUE, 79, 58 * sec);
+    p = (CpuPolicy){0};
+    cpu_policy_recover(&p);
+    check_epp(root, "balance_performance");
+
+    /* On upgrade recover only the old service's recorded performance bit. */
+    write_mock_file(root, POLICY "0" EPP_FILE, "performance");
+    write_mock_file(root, POLICY "1" EPP_FILE, "performance");
+    write_mock_file(root, "/run/pnsense-gpu/cpu-policies", "1");
+    cpu_policy_recover(&p);
+    g_autofree char *unowned = g_strconcat(root, POLICY "1" EPP_FILE, NULL);
+    g_autofree char *value = NULL;
+    g_assert_true(g_file_get_contents(unowned, &value, NULL, NULL));
+    g_assert_cmpstr(value, ==, "performance");
+    write_mock_file(root, POLICY "1" EPP_FILE, "balance_performance");
+    check_epp(root, "balance_performance");
+
+    cpu_policy_sync(&p, TRUE, 80, 96 * sec);
+    write_mock_file(root, POLICY "4" EPP_FILE, "power");
+    cpu_policy_sync(&p, TRUE, 84, 102 * sec);
+    g_assert_true(p.overridden);
+    g_assert_cmpuint(p.owned, ==, 0);
+    g_autofree char *attr = g_strconcat(root, POLICY "4" EPP_FILE, NULL);
+    g_autofree char *manual = NULL;
+    g_assert_true(g_file_get_contents(attr, &manual, NULL, NULL));
+    g_assert_cmpstr(manual, ==, "power");
+    cpu_policy_sync(&p, FALSE, -1, 104 * sec);
+    /* Preflight succeeds, O_NOFOLLOW rejects policy4 after four writes. */
+    g_assert_cmpint(g_unlink(attr), ==, 0);
+    g_assert_cmpint(symlink("../policy5" EPP_FILE, attr), ==, 0);
+    g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*incomplete*");
+    cpu_policy_sync(&p, TRUE, 86, 106 * sec);
+    g_test_assert_expected_messages();
+    check_epp(root, "balance_performance");
+    g_assert_cmpuint(p.owned, ==, 0);
+    cpu_policy_sync(&p, FALSE, -1, 112 * sec);
+    write_mock_file(root, POLICY "4" EPP_FILE, "balance_performance");
+    cpu_policy_sync(&p, TRUE, 86, 114 * sec);
+    check_epp(root, "balance_power");
+    cpu_policy_sync(&p, FALSE, 90, 120 * sec);
+    check_epp(root, "balance_performance");
+    write_mock_file(root, POLICY "4/scaling_governor", "performance");
+    cpu_policy_sync(&p, TRUE, 86, 130 * sec);
+    check_epp(root, "balance_performance");
+    write_mock_file(root, POLICY "4/scaling_governor", "powersave");
+    cpu_policy_sync(&p, FALSE, -1, 136 * sec);
+    write_mock_file(root, "/proc/cpuinfo", "other CPU");
+    cpu_policy_sync(&p, TRUE, 86, 138 * sec);
+    check_epp(root, "balance_performance");
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
+static void test_performance_power_plan(gconstpointer config_dir) {
+    g_autofree char *root = make_mock_root();
+    setup_full_nitro_mock(root);
+    sense_set_root(root);
+    g_assert_true(sense_save_power_plan(TRUE, "balanced-performance", NULL));
+    g_assert_true(sense_save_power_plan(FALSE, "low-power", NULL));
+
+    link_firmware_profile(root);
+    int last_ac = -1;
+    FakeClock gpu = {.range = {0, -1000, 1000}};
+    ClockState state = {0};
+    sense_apply_saved_power_plan(&last_ac, TRUE);
+    check_plan_and_offset(root, &state, &gpu, GPU_PERFORMANCE, 100);
+
+    /* CPU throttling and UPower notifications on unchanged AC are not
+     * requests to switch the Acer plan or drop the graphics offset. */
+    write_mock_file(root, "/sys/class/hwmon/hwmon4/temp1_input", "95000\n");
+    write_mock_file(root, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "900000\n");
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_plan_and_offset(root, &state, &gpu, GPU_PERFORMANCE, 100);
+    g_assert_cmpint(gpu.writes, ==, 1);
+
+    /* A real source change releases the offset, and reconnecting restores it. */
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "0\n");
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_plan_and_offset(root, &state, &gpu, GPU_ECO, 0);
+    write_mock_file(root, "/sys/class/power_supply/ACAD/online", "1\n");
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_plan_and_offset(root, &state, &gpu, GPU_PERFORMANCE, 100);
+
+    /* Respect a manual change until the next explicit restore event. */
+    g_assert_true(sense_set_profile("balanced", NULL));
+    sense_apply_saved_power_plan(&last_ac, FALSE);
+    check_plan_and_offset(root, &state, &gpu, GPU_BALANCED, 0);
+    sense_apply_saved_power_plan(&last_ac, TRUE);
+    check_plan_and_offset(root, &state, &gpu, GPU_PERFORMANCE, 100);
+
+    rm_rf(config_dir);
+    sense_set_root(NULL);
+    rm_rf(root);
+}
+
 static void test_gpu_transitions(void) {
     FakeClock gpu = {.range = {0, -1000, 1000}};
     ClockControl control = {&gpu, read_offset, write_offset};
@@ -627,16 +851,25 @@ static void test_gpu_transitions(void) {
 
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
+    /* Set once before GIO starts worker threads. Each plan test cleans up its files. */
+    g_autofree char *tmp = make_mock_root();
+    g_autofree char *config_dir = g_build_filename(tmp, "config", NULL);
+    g_setenv("PNSENSE_CONFIG_DIR", config_dir, TRUE);
     g_test_add_func("/sense/hardware/predator_detection", test_predator_detection);
     g_test_add_func("/sense/fans/parse_and_policy", test_fan_parse_and_policy);
     g_test_add_func("/sense/fans/optional_channels", test_optional_fans);
     g_test_add_func("/sense/fans/unconfirmed", test_unconfirmed_fan_mode);
     g_test_add_func("/sense/rgb/parse_and_validation", test_rgb_parse_and_validation);
     g_test_add_func("/sense/integration/discovery_and_sensors", test_hardware_discovery_and_sensors);
-    g_test_add_func("/sense/integration/writes_and_permissions", test_writes_validation_and_permissions);
+    g_test_add_data_func("/sense/integration/writes_and_permissions", config_dir, test_writes_validation_and_permissions);
     g_test_add_func("/sense/driver/missing_mismatch_and_legacy", test_missing_driver_kernel_mismatch_and_legacy_profile);
     g_test_add_func("/sense/driver/upgrade", test_driver_upgrade);
     g_test_add_func("/sense/gpu/model_and_mode", test_gpu_board_and_profile);
     g_test_add_func("/sense/gpu/offsets", test_gpu_transitions);
-    return g_test_run();
+    g_test_add_data_func("/sense/power/performance_plan", config_dir, test_performance_power_plan);
+    g_test_add_data_func("/sense/power/fan_plans", config_dir, test_fan_plans);
+    g_test_add_func("/sense/power/adaptive_cpu", test_adaptive_cpu);
+    int result = g_test_run();
+    rm_rf(tmp);
+    return result;
 }

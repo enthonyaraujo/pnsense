@@ -1,6 +1,6 @@
 # Maintainer: Enthony Araujo <enthonyaraujo@users.noreply.github.com>
 pkgname=pnsense
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 provides=('opensense')
 conflicts=('opensense')
@@ -10,7 +10,7 @@ arch=('x86_64')
 url="https://github.com/enthonyaraujo/pnsense"
 license=('GPL-3.0-or-later' 'GPL-3.0-only')
 install=pnsense.install
-depends=('gtk4' 'glib2' 'polkit' 'dkms' 'linux-headers' 'shadow')
+depends=('gtk4' 'glib2' 'polkit' 'dkms' 'linux-headers' 'shadow' 'systemd' 'power-profiles-daemon')
 makedepends=('meson' 'ninja' 'gcc')
 optdepends=(
   'nvidia-utils: for wake-safe NVIDIA NVML GPU telemetry'

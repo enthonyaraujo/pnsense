@@ -17,6 +17,7 @@ Replaces: opensense
 Provides: opensense
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, pkexec | policykit-1, dkms, kmod, passwd,
+         systemd, power-profiles-daemon | tuned-ppd | tlp-pd | tlp,
          linux-image-generic (>= 6.14) | linux-image-amd64 (>= 6.14) | linux-generic-hwe-24.04 (>= 6.14),
          linux-headers-generic (>= 6.14) | linux-headers-amd64 (>= 6.14) | linux-generic-hwe-24.04 (>= 6.14)
 Description: Predator/Nitro Sense for Linux

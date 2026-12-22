@@ -1,5 +1,5 @@
 [Unit]
-Description=PNSense NVIDIA profile adjustments
+Description=PNSense NVIDIA and adaptive CPU preferences
 After=pnsense-driver.service
 ConditionVirtualization=!container
 ConditionPathExists=/sys/module/pnsense/drivers/platform:acer-wmi/acer-wmi/nitro_sense
@@ -16,6 +16,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 ProtectKernelTunables=yes
+ReadWritePaths=@EPP_PATHS@
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 PrivateTmp=yes

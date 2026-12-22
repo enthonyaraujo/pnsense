@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "backend.h"
+#include "adaptive.h"
 #include "gpu-profile.h"
 
 #include <dlfcn.h>
@@ -24,6 +25,8 @@ typedef struct {
     int (*lookup)(const char *, void **);
     int (*get)(void *, Offset *);
     int (*set)(void *, Offset *);
+    int (*power)(void *, unsigned *);
+    int (*limit)(void *, unsigned *);
     void *device;
 } Nvml;
 
@@ -47,6 +50,8 @@ typedef struct {
     const char *board;
     const char *bus_id;
     ClockState state;
+    CpuPolicy cpu;
+    guint cpu_timer;
     gboolean awake, failed;
     gint64 retry_after;
     GpuMode mode;
@@ -55,6 +60,26 @@ typedef struct {
 
 static GpuMode current_mode(void) {
     return gpu_read_mode("/", sense_read_ac_online());
+}
+
+/* Only sample the package while the Acer profile and dGPU are active.
+ * No NVML client or utilization query is required for thermal management. */
+static gboolean thermal_tick(gpointer data) {
+    Service *s = data;
+    gboolean eligible = current_mode() == GPU_PERFORMANCE && gpu_is_awake(s->board);
+    cpu_policy_sync(&s->cpu, eligible, eligible ? cpu_package_temp() : -1,
+                    g_get_monotonic_time());
+    return G_SOURCE_CONTINUE;
+}
+
+static void monitor_cpu(Service *s, gboolean active) {
+    if (!active) {
+        g_clear_handle_id(&s->cpu_timer, g_source_remove);
+        cpu_policy_sync(&s->cpu, FALSE, -1, g_get_monotonic_time());
+    } else if (!s->cpu_timer) {
+        thermal_tick(s);
+        s->cpu_timer = g_timeout_add(500, thermal_tick, s);
+    }
 }
 
 /* No persistent NVML client. A handle held between checks prevents runtime D3. */
@@ -100,6 +125,7 @@ static gboolean tick(gpointer data) {
     gboolean changed = mode != s->mode || s->awake != awake;
     s->mode = mode;
     s->awake = awake;
+    monitor_cpu(s, mode == GPU_PERFORMANCE && awake);
     if (mode != GPU_PERFORMANCE)
         s->state.overridden = FALSE;
     if (!awake || (!changed && (!s->failed || g_get_monotonic_time() < s->retry_after)) ||
@@ -132,6 +158,8 @@ int main(int argc, char **argv) {
     }
     g_autofree char *bus = g_path_get_basename(board);
     Service s = {.board = board, .bus_id = bus};
+    if (!check)
+        cpu_policy_recover(&s.cpu);
     void *lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib)
         return check ? 1 : 0;
@@ -147,6 +175,7 @@ int main(int argc, char **argv) {
     LOAD(set, "nvmlDeviceSetClockOffsets");
 #undef LOAD
     if (check) {
+        cpu_print_diagnostics();
         ClockRange range;
         gboolean ok = FALSE;
         if (s.nv.init() == 0) {
@@ -154,6 +183,15 @@ int main(int argc, char **argv) {
             if (ok)
                 g_print("%s graphics P0: %+d MHz, range [%d, %d] MHz.\n",
                         bus, range.current, range.minimum, range.maximum);
+            void *sym = dlsym(lib, "nvmlDeviceGetPowerUsage");
+            memcpy(&s.nv.power, &sym, sizeof(s.nv.power));
+            sym = dlsym(lib, "nvmlDeviceGetEnforcedPowerLimit");
+            memcpy(&s.nv.limit, &sym, sizeof(s.nv.limit));
+            unsigned mw;
+            if (ok && s.nv.power && !s.nv.power(s.nv.device, &mw))
+                g_print("GPU power: %.2f W\n", mw / 1000.0);
+            if (ok && s.nv.limit && !s.nv.limit(s.nv.device, &mw))
+                g_print("GPU enforced limit: %.2f W\n", mw / 1000.0);
             s.nv.shutdown();
         }
         dlclose(lib);
@@ -171,6 +209,7 @@ int main(int argc, char **argv) {
     g_source_remove(timer);
     g_source_remove(term);
     g_source_remove(interrupt);
+    monitor_cpu(&s, FALSE);
     if (s.state.owned && !sync_gpu(&s, FALSE))
         g_warning("Could not confirm graphics offset restoration on shutdown.");
     g_main_loop_unref(s.loop);

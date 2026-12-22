@@ -1,7 +1,7 @@
 project(
   'pnsense',
   'c',
-  version: '0.2.0',
+  version: '0.3.0',
   meson_version: '>=0.61',
   license: 'GPL-3.0-or-later',
   default_options: ['c_std=c17', 'warning_level=3'],
@@ -31,7 +31,7 @@ c_args = [
 
 backend = static_library(
   'sense',
-  ['src/backend.c', 'src/driver.c', 'src/gpu-profile.c'],
+  ['src/backend.c', 'src/driver.c', 'src/gpu-profile.c', 'src/adaptive.c'],
   c_args: c_args,
   dependencies: [glib, gio, dl],
 )
@@ -47,7 +47,7 @@ executable(
 
 executable(
   'pnsense',
-  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c', 'src/palette.c', 'src/whisper.c', 'src/eco.c'],
+  ['src/main.c', 'src/settings.c', 'src/fangauge.c', 'src/chamfer.c', 'src/palette.c', 'src/whisper.c', 'src/eco.c', 'src/power-hold.c'],
   c_args: c_args,
   link_with: backend,
   dependencies: [gtk, gio, math, dl],
@@ -164,10 +164,14 @@ if native_driver
     args: [files('tests/driver-migration.sh'), files('scripts/pnsense-helper'), driver_lifecycle])
 endif
 system_unit_dir = prefix / 'lib/systemd/system'
+epp_paths = []
+foreach cpu : range(12)
+  epp_paths += '-/sys/devices/system/cpu/cpufreq/policy@0@/energy_performance_preference'.format(cpu)
+endforeach
 configure_file(
   input: 'data/pnsense-gpu.service.in',
   output: 'pnsense-gpu.service',
-  configuration: {'LIBEXECDIR': libexecdir},
+  configuration: {'LIBEXECDIR': libexecdir, 'EPP_PATHS': ' '.join(epp_paths)},
   install_dir: system_unit_dir,
 )
 configure_file(

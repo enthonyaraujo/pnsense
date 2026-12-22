@@ -61,6 +61,8 @@ GpuMode gpu_read_mode(const char *root, int ac) {
         g_autofree char *profile = attribute(path, "profile");
         if (!profile)
             return GPU_DEFAULT;
+        if (!strcmp(profile, "balanced"))
+            return GPU_BALANCED;
         if (ac == 1 && !strcmp(profile, "balanced-performance"))
             return GPU_PERFORMANCE;
         if (ac == 1 && !strcmp(profile, "quiet"))

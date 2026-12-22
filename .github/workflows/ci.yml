@@ -54,3 +54,47 @@ jobs:
         run: |
           desktop-file-validate data/io.github.enthonyaraujo.pnsense.desktop
           appstreamcli validate --no-net data/io.github.enthonyaraujo.pnsense.metainfo.xml
+
+  linux-power:
+    name: Power profiles / ${{ matrix.os }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: Ubuntu 26.04
+            image: ubuntu:26.04
+          - os: Fedora 45
+            image: registry.fedoraproject.org/fedora:45
+          - os: Arch Rolling
+            image: archlinux:base
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test as an unprivileged user with a private D-Bus
+        run: |
+          git archive HEAD | docker run --rm -i "${{ matrix.image }}" bash -ec '
+            . /etc/os-release
+            case "$ID" in
+              ubuntu)
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update
+                apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev meson ninja-build dbus-daemon power-profiles-daemon
+                ;;
+              fedora)
+                dnf install -y gcc pkgconf-pkg-config gtk4-devel meson ninja-build dbus-daemon tuned-ppd shadow-utils util-linux tar findutils
+                ;;
+              arch)
+                pacman -Syu --needed --noconfirm base-devel gtk4 meson ninja dbus power-profiles-daemon
+                ;;
+              *) exit 1 ;;
+            esac </dev/null
+            command -v dbus-daemon
+            useradd -m tester
+            cd /home/tester
+            tar -xf -
+            chown -R tester:tester .
+            su -s /bin/bash tester -c "set -e; meson setup build -Dwerror=true -Dpackage_driver=true; meson compile -C build; meson test -C build --print-errorlogs"
+          '

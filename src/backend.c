@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "backend.h"
+#include "gpu-profile.h"
 
 #include <ctype.h>
 #include <dlfcn.h>
@@ -475,7 +476,7 @@ int sense_read_ac_online(void) {
     return ac;
 }
 
-static char *power_plans_config_path(void) {
+char *sense_power_plans_config_path(void) {
     const char *override = g_getenv("PNSENSE_CONFIG_DIR");
     const char *base = (override && *override) ? override : g_get_user_config_dir();
     g_autofree char *dir = g_build_filename(base, "pnsense", NULL);
@@ -492,14 +493,14 @@ static char *power_plans_config_path(void) {
     return dest;
 }
 
-void sense_load_power_plans(char *ac_profile, size_t ac_sz,
-                            char *battery_profile, size_t bat_sz) {
+guint64 sense_load_power_plans(char *ac_profile, size_t ac_sz,
+                               char *battery_profile, size_t bat_sz) {
     if (ac_profile && ac_sz > 0)
         ac_profile[0] = '\0';
     if (battery_profile && bat_sz > 0)
         battery_profile[0] = '\0';
 
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     GKeyFile *kf = g_key_file_new();
     if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) {
         if (ac_profile && ac_sz > 0) {
@@ -513,7 +514,9 @@ void sense_load_power_plans(char *ac_profile, size_t ac_sz,
                 g_strlcpy(battery_profile, g_strstrip(v), bat_sz);
         }
     }
+    guint64 request = g_key_file_get_uint64(kf, "power_plans", "linux_performance_request", NULL);
     g_key_file_free(kf);
+    return request;
 }
 
 gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **error) {
@@ -527,7 +530,7 @@ gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **err
         return FALSE;
     }
 
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0755) != 0) {
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
@@ -538,9 +541,111 @@ gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **err
     GKeyFile *kf = g_key_file_new();
     g_key_file_load_from_file(kf, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
     g_key_file_set_string(kf, "power_plans", is_ac ? "ac" : "battery", profile);
+    /* Only an explicit AC plan selection requests desktop Performance.
+     * Older plans and writes to fan presets must not trigger a new hold. */
+    if (is_ac) {
+        if (g_str_equal(profile, "balanced-performance"))
+            g_key_file_set_uint64(kf, "power_plans", "linux_performance_request", g_get_real_time());
+        else
+            g_key_file_remove_key(kf, "power_plans", "linux_performance_request", NULL);
+    }
     gboolean ok = g_key_file_save_to_file(kf, path, error);
     g_key_file_free(kf);
     return ok;
+}
+
+/* Match the actual source and PNSense Driver profile, never the inactive
+ * tab or a stale saved preference. Quiet/Eco already select Auto in the
+ * driver. Turbo is distinct from the Nitro Performance mode. */
+static gboolean fan_plan_active(int ac, const char *profile) {
+    if ((ac != 0 && ac != 1) || sense_read_ac_online() != ac)
+        return FALSE;
+    GpuMode mode = gpu_read_mode(sense_get_root(), ac);
+    if (!((mode == GPU_BALANCED && !g_strcmp0(profile, "balanced")) ||
+          (mode == GPU_PERFORMANCE && !g_strcmp0(profile, "balanced-performance"))))
+        return FALSE;
+    g_autofree char *board = gpu_find_board(sense_get_root());
+    return board != NULL;
+}
+
+gboolean sense_save_fan_plan(int ac, const char *profile, int cpu, int gpu, GError **error) {
+    if (!fan_plan_active(ac, profile))
+        return TRUE;
+    g_autofree char *attr = sense_attribute_path("fan_speed");
+    g_autofree char *value = attr ? read_text_raw(attr) : NULL;
+    int a, b;
+    if (!sense_valid_fan(cpu) || !sense_valid_fan(gpu) ||
+        !sense_parse_fans(value, &a, &b) || a != cpu || b != gpu) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Fan settings changed before saving.");
+        return FALSE;
+    }
+    g_autofree char *path = sense_power_plans_config_path();
+    g_autofree char *dir = g_path_get_dirname(path);
+    if (g_mkdir_with_parents(dir, 0700) != 0) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Cannot create fan plan directory.");
+        return FALSE;
+    }
+    g_autoptr(GKeyFile) plans = g_key_file_new();
+    if (g_file_test(path, G_FILE_TEST_EXISTS) &&
+        !g_key_file_load_from_file(plans, path, G_KEY_FILE_KEEP_COMMENTS, error))
+        return FALSE;
+    g_key_file_set_string(plans, ac ? "fans_ac" : "fans_battery", profile, value);
+    return g_key_file_save_to_file(plans, path, error);
+}
+
+gboolean sense_apply_fan_plan(int ac, const char *profile, gboolean background, GError **error) {
+    if (!fan_plan_active(ac, profile))
+        return TRUE;
+    g_autofree char *attr = sense_attribute_path("fan_speed");
+    if (!attr || (background && !path_writable(attr)))
+        return TRUE;
+    g_autofree char *path = sense_power_plans_config_path();
+    g_autoptr(GKeyFile) plans = g_key_file_new();
+    if (g_file_test(path, G_FILE_TEST_EXISTS) &&
+        !g_key_file_load_from_file(plans, path, G_KEY_FILE_NONE, error))
+        return FALSE;
+    g_autofree char *pair = g_key_file_get_string(plans, ac ? "fans_ac" : "fans_battery", profile, NULL);
+    int cpu = 0, gpu = 0, a, b;
+    if (pair && (!sense_parse_fans(pair, &cpu, &gpu) ||
+                 !sense_valid_fan(cpu) || !sense_valid_fan(gpu))) {
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Invalid saved fan settings.");
+        return FALSE;
+    }
+    g_autofree char *current = read_text_raw(attr);
+    if (sense_parse_fans(current, &a, &b) && a == cpu && b == gpu)
+        return TRUE;
+    /* Auto lets the firmware follow temperature and its own profile curve.
+     * Never synthesize fixed percentages or continuously overwrite manual input. */
+    if (!fan_plan_active(ac, profile))
+        return TRUE;
+    return sense_set_fans(cpu, gpu, error);
+}
+
+/* Restore the firmware plan at login/resume or on a power source
+ * change. Desktop profile ownership stays in the session daemon. */
+void sense_apply_saved_power_plan(int *last_ac, gboolean force_check) {
+    int ac = sense_read_ac_online();
+    if ((ac != 0 && ac != 1) || (!force_check && ac == *last_ac))
+        return;
+    *last_ac = ac;
+
+    char mains[64], battery[64];
+    sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
+    const char *target = ac == 1 ? mains : battery;
+    if (!sense_profile_allowed_on_power(target, ac))
+        return;
+
+    /* The background service must never prompt for authorization. */
+    char path[512];
+    if (!sense_find_platform_profile(path, sizeof(path), NULL, 0, NULL) ||
+        access(path, W_OK) != 0)
+        return;
+    g_autofree char *current = read_text_raw(path);
+    if (g_strcmp0(current, target) != 0 && !sense_set_profile(target, NULL))
+        return;
+    g_autoptr(GError) error = NULL;
+    if (!sense_apply_fan_plan(ac, target, TRUE, &error))
+        g_message("Fan plan not confirmed: %s", error->message);
 }
 
 gboolean sense_set_profile(const char *profile, GError **error) {
@@ -573,6 +678,12 @@ gboolean sense_set_profile(const char *profile, GError **error) {
         return FALSE;
 
     g_autofree char *actual = read_text_raw(prof_path);
+    if (g_strcmp0(actual, profile) != 0) {
+        /* Allow a delayed WMI readback without resending a hardware command. */
+        g_usleep(30 * 1000);
+        g_free(actual);
+        actual = read_text_raw(prof_path);
+    }
     if (g_strcmp0(actual, profile) != 0) {
         g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
                     "Profile '%s' was not confirmed by kernel (active: %s).",

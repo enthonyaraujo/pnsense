@@ -28,7 +28,9 @@ Selecione **AC** para uso na tomada ou **Battery** para uso na bateria. O perfil
 
 ![Perfis Eco e Balanced na bateria de um Nitro](docs/images/power.png)
 
-Consulte os [ajustes da NVIDIA e do modo Eco](docs/gpu-profiles.pt-BR.md) para entender as diferenças entre modelos.
+Selecione **AC → Performance** para ativar o perfil térmico da Acer e solicitar **Desempenho** no Linux ao mesmo tempo. Após atualizar, clique em Performance uma vez, mesmo se o botão já estiver marcado. No Nitro ANV15-51 com a RTX 3050 validada, o ajuste de +100 MHz continua independente. O modo combinado pode aumentar a temperatura e a rotação das ventoinhas. Veja [como conferir os dois perfis e o controle térmico](docs/gpu-profiles.pt-BR.md).
+
+Em **Settings → Driver → Power profiles**, confira o perfil da Acer, o modo ativo do Linux e se o PNSense mantém a solicitação de Desempenho. Use **Refresh diagnostics** após trocar de modo.
 
 ## Configurações de hardware
 
