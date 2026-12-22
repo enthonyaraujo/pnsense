@@ -1,5 +1,5 @@
 Name:           pnsense
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        PNSense — Predator/Nitro Sense for Linux
 Obsoletes:      opensense < 0.4.0
@@ -84,6 +84,10 @@ fi
 %{_prefix}/lib/systemd/user/pnsense-power.service
 
 %changelog
+* Tue Dec 22 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.3.0-1
+- Pair AC Performance with Linux power profiles and add Driver diagnostics.
+- Restore per-profile fan settings and respect Linux CPU policy.
+
 * Thu Dec 17 2026 Enthony Araujo <enthonyaraujo@users.noreply.github.com> - 0.2.0-1
 - Add automatic themes, the PN icon and a visual RGB editor.
 

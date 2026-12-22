@@ -33,6 +33,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-22">
+      <description>
+        <p>AC Performance now requests Linux Performance on supported systems. Check both profiles in Driver diagnostics and save fan settings per profile.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-17">
       <description>
         <p>Automatic Nitro and Predator themes, a new PN icon, a visual RGB keyboard editor and improved permission migration.</p>
