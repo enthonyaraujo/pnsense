@@ -2,31 +2,33 @@
 
 [English](gpu-profiles.md) · **Português (Brasil)**
 
-A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10de:25ac` e subsistema `1025:171e` (RTX 3050 Laptop de 6 GB). Outras placas, inclusive GPUs diferentes vendidas no mesmo modelo, mantêm os perfis térmicos normais. Os ajustes ficam desativados se faltar identificação, houver vários dispositivos de vídeo NVIDIA ou o perfil de plataforma do PNSense estiver ausente.
+A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10de:25ac` e subsistema `1025:171e` (RTX 3050 Laptop de 6 GB). Outras placas, inclusive GPUs diferentes vendidas no mesmo modelo, mantêm os perfis térmicos normais. Os ajustes da GPU ficam desativados se faltar identificação, houver vários dispositivos de vídeo NVIDIA ou o perfil de plataforma do PNSense estiver ausente.
 
 | Nome na interface | Perfil do kernel | Comportamento adicional |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Na tomada, solicita +100 MHz no núcleo da GPU |
+| Performance | `balanced-performance` | Na tomada, solicita Desempenho no Linux e +100 MHz no núcleo da GPU compatível |
 | Balanced | `balanced` | Desfaz os ajustes do PNSense |
 | Quiet | `quiet` | Solicita WhisperMode na tomada, se disponível |
 | Eco | `low-power` | Solicita WhisperMode, se disponível. Na bateria, reduz brilho e volume e desliga a iluminação do teclado compatível |
 
 ## Performance da Acer e frequência da CPU
 
-Para testar na tomada, escolha **Balanceado** no Linux primeiro e depois **AC → Performance** no PNSense. O firmware deve indicar `balanced-performance`. O GNOME pode continuar mostrando Balanceado. A frequência da CPU varia de acordo com a política do Linux, a carga e os limites térmicos. O PNSense preserva as configurações de Turbo, frequência mínima e limites de potência da CPU.
+Selecione **AC → Performance** no PNSense. O perfil Acer deve indicar `balanced-performance` e o Linux, `performance`. Após atualizar, clique uma vez em Performance para ativar a combinação no plano salvo. Planos antigos mantêm o comportamento anterior até essa seleção.
 
-No Fedora testado, ao liberar uma solicitação temporária de Desempenho, o TuneD também restaurava o perfil térmico da Acer para Balanced. Isso encerrava o ajuste de +100 MHz durante o jogo. O PNSense deixou de fazer essa solicitação. Mudanças de carga ou de temperatura da CPU já não fazem o serviço da sessão trocar o perfil.
+O serviço de sessão `pnsense-power.service` pede Desempenho pela interface PowerProfiles do TuneD ou do power-profiles-daemon e confirma o modo ativo. A solicitação permanece com a janela fechada. Sair de Performance, retirar o carregador ou parar o serviço libera a solicitação. O Linux decide o perfil resultante conforme o modo anterior e outras solicitações. Uma troca manual no GNOME tem prioridade. Para ativar a combinação de novo, selecione Performance no PNSense. O serviço também restaura o plano salvo ao iniciar, retomar da suspensão ou reconectar a fonte.
 
-O serviço restaura o plano salvo ao iniciar, ao retomar da suspensão e ao trocar entre tomada e bateria. Se um atalho ou outro programa alterar o perfil térmico, o PNSense respeita a mudança. O ajuste da GPU acompanha o perfil efetivo e a alimentação.
+O TuneD pode redefinir temporariamente o perfil Acer ao trocar a política do Linux. O PNSense confere o perfil após a troca e mais uma vez após 650 ms. Consulte o registro do serviço de sessão para confirmar a solicitação. Se o provedor estiver ausente, recusar o pedido ou priorizar Economia de energia, o controle do firmware continua disponível. A solicitação do Linux exige o perfil `balanced-performance` do driver PNSense. O ajuste da GPU continua restrito à placa validada.
 
-### CPU e ventoinhas na versão de teste
+### CPU e ventoinhas
 
-No i5-13420H do Nitro acima, o serviço verifica se as 12 políticas estão online com Intel P-State ativo, governador `powersave` e preferência entre energia e desempenho (EPP) em `balance_performance`. O PNSense respeita o modo Desempenho manual do GNOME, que impede este ajuste. Para testar, deixe o GNOME em Balanceado.
+**O modo combinado pode aumentar a temperatura e o ruído.** No Fedora testado, o TuneD em Desempenho assume a política da CPU. O PNSense respeita essa escolha e não consegue aplicar a preferência de eficiência a 78 °C enquanto o governador estiver em `performance`. Se houver limitação térmica, volte a **Balanced**.
+
+A proteção complementar abaixo só opera no i5-13420H da configuração validada quando as 12 políticas estão online, com Intel P-State ativo, governador `powersave` e preferência de energia e desempenho (EPP) em `balance_performance`.
 
 - Em Performance na tomada e com a RTX ativa, o serviço consulta a temperatura do pacote da CPU a cada 500 ms. Ele mantém a preferência normal do Linux mesmo quando a GPU está a 100% de uso.
 - A partir de 78 °C, o serviço solicita `balance_power` e verifica a leitura nas 12 políticas. Só restaura `balance_performance` após 20 segundos seguidos com leituras de até 70 °C. Uma leitura acima de 70 °C reinicia a espera.
 - Ao sair de Performance, desconectar a fonte, suspender a GPU, perder o sensor ou parar o serviço, o PNSense libera apenas os ajustes que ainda controla. O gerenciamento térmico da CPU preserva o perfil Acer e o ajuste gráfico de +100 MHz enquanto o perfil e a alimentação permitirem.
-- Os limiares são experimentais. A [preferência do Intel P-State](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influencia a escolha de frequência. A temperatura ainda pode subir entre leituras. A versão anterior ativou EPP `performance` durante o teste no Red Dead 2, antes de um pico de 100 °C. A versão atual remove esse gatilho. A validação térmica e de FPS exige outra medição no notebook.
+- Os limiares são experimentais. A [preferência do Intel P-State](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influencia a escolha de frequência. A temperatura ainda pode subir entre leituras. A build `77afe12` ativou EPP `performance` durante o teste no Red Dead 2, antes de um pico de 100 °C. A carga da GPU deixou de acionar essa mudança. A seleção explícita de Performance solicita o modo do Linux. A validação térmica e de FPS exige outra medição no notebook.
 
 Ao selecionar **Balanced** ou **Performance**, o PNSense usa **Auto** por padrão. O firmware adapta as rotações à temperatura. Selecionar Auto, Max ou Custom salva o par confirmado por perfil e fonte de alimentação em `power_plans.ini`. A restauração ocorre ao selecionar o perfil ou restaurar o plano da sessão. Em Eco e Quiet, o driver seleciona Auto na troca de perfil.
 

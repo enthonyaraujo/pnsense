@@ -13,6 +13,7 @@
 #include "eco.h"
 #include "fangauge.h"
 #include "gpu-profile.h"
+#include "power-hold.h"
 #include "settings.h"
 #include "style.h"
 #include "whisper.h"
@@ -437,7 +438,9 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
             } else {
                 a->custom_editing = FALSE;
                 gboolean is_ac = job->ac == 1;
-                if (job->ac >= 0 && sense_save_power_plan(is_ac, job->profile, NULL)) {
+                gboolean saved = !job->background && job->ac >= 0 &&
+                                 sense_save_power_plan(is_ac, job->profile, NULL);
+                if (saved) {
                     g_strlcpy(is_ac ? a->saved_plan_ac : a->saved_plan_bat,
                               job->profile, sizeof(a->saved_plan_ac));
                     driver_ensure_user_power_daemon_async();
@@ -445,7 +448,7 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                 char nice[64];
                 format_profile_label(job->profile, a->sample.driver, nice, sizeof(nice));
                 g_autofree char *t = g_strdup_printf("Profile: %s", nice);
-                show_toast(t, a);
+                show_toast(!saved && !job->background ? "Profile applied, power plan not saved." : t, a);
             }
             if (job->plan_error) {
                 g_message("Fan plan: %s", job->plan_error->message);
@@ -725,7 +728,10 @@ static void sync_profile_buttons(App *a) {
         if (is_live_tab) {
             gboolean allowed = sense_profile_allowed_on_power(a->profile_names[i], s->ac);
             gtk_widget_set_sensitive(a->profile_btns[i], !a->op_in_flight && writable && allowed);
-            gtk_widget_set_tooltip_text(a->profile_btns[i], (!allowed && s->ac == 0) ? "Requires AC power" : NULL);
+            const char *hint = (!allowed && s->ac == 0) ? "Requires AC power" : NULL;
+            if (s->driver && s->ac == 1 && g_str_equal(a->profile_names[i], "balanced-performance"))
+                hint = "Also requests Linux Performance. CPU temperature and fan speed may increase.";
+            gtk_widget_set_tooltip_text(a->profile_btns[i], hint);
         } else {
             /* Inactive source tab: always allow picking/saving preference when profile feature exists */
             gtk_widget_set_sensitive(a->profile_btns[i], !a->op_in_flight && s->profile_available);
@@ -1643,7 +1649,7 @@ static void activate(GtkApplication *application, gpointer data) {
 
 typedef struct {
     GMainLoop *loop;
-    int last_ac;
+    PowerHold power;
     guint debounce_id;
     GDBusConnection *bus;
     const char *board;
@@ -1652,6 +1658,9 @@ typedef struct {
 
 static gboolean sync_session_profile(gpointer data) {
     PowerDaemon *pd = data;
+    power_hold_sync(&pd->power, FALSE);
+    if (!pd->board)
+        return G_SOURCE_CONTINUE;
     int ac = sense_read_ac_online();
     GpuMode mode = gpu_read_mode("/", ac);
     char mains[64] = "", battery[64] = "";
@@ -1669,7 +1678,7 @@ static gboolean sync_session_profile(gpointer data) {
 static gboolean daemon_debounce_cb(gpointer data) {
     PowerDaemon *pd = data;
     pd->debounce_id = 0;
-    sense_apply_saved_power_plan(&pd->last_ac, FALSE);
+    power_hold_sync(&pd->power, FALSE);
     return G_SOURCE_REMOVE;
 }
 
@@ -1684,6 +1693,16 @@ static void on_upower_props_changed(GDBusConnection *conn, const gchar *sender,
     pd->debounce_id = g_timeout_add(250, daemon_debounce_cb, pd);
 }
 
+/* React to a confirmed GTK selection without waiting for the periodic
+ * check. The request ID filters duplicate notifications and fan writes. */
+static void on_plan_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                            GFileMonitorEvent event, gpointer data) {
+    (void)monitor; (void)file; (void)other;
+    PowerDaemon *pd = data;
+    if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || event == G_FILE_MONITOR_EVENT_CREATED)
+        power_hold_sync(&pd->power, FALSE);
+}
+
 static void on_daemon_sleep(GDBusConnection *conn, const gchar *sender,
                             const gchar *path, const gchar *iface,
                             const gchar *signal_name, GVariant *params,
@@ -1693,7 +1712,7 @@ static void on_daemon_sleep(GDBusConnection *conn, const gchar *sender,
     gboolean going_to_sleep = FALSE;
     g_variant_get(params, "(b)", &going_to_sleep);
     if (!going_to_sleep)
-        sense_apply_saved_power_plan(&pd->last_ac, TRUE);
+        power_hold_sync(&pd->power, TRUE);
 }
 
 static gboolean on_daemon_term(gpointer data) {
@@ -1712,18 +1731,19 @@ static int run_power_daemon(void) {
     }
 
     g_autofree char *board = gpu_find_board("/");
-    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .last_ac = -1,
+    PowerDaemon pd = {.loop = g_main_loop_new(NULL, FALSE), .power.last_ac = -1,
                       .bus = bus, .board = board};
 
     /* Initial sync at login/service start only if user previously saved a plan */
-    sense_apply_saved_power_plan(&pd.last_ac, TRUE);
-    guint session_timer = 0;
-    if (board) {
-        if (!whisper_available())
-            g_message("WhisperMode unavailable: NVIDIA JPAC controls are missing.");
-        sync_session_profile(&pd);
-        session_timer = g_timeout_add_seconds(2, sync_session_profile, &pd);
-    }
+    if (board && !whisper_available())
+        g_message("WhisperMode unavailable: NVIDIA JPAC controls are missing.");
+    g_autofree char *plan_path = sense_power_plans_config_path();
+    g_autoptr(GFile) plan = g_vfs_get_file_for_path(g_vfs_get_local(), plan_path);
+    g_autoptr(GFileMonitor) monitor = g_file_monitor_file(plan, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (monitor)
+        g_signal_connect(monitor, "changed", G_CALLBACK(on_plan_changed), &pd);
+    sync_session_profile(&pd);
+    guint session_timer = g_timeout_add_seconds(2, sync_session_profile, &pd);
 
     guint sub_upower = g_dbus_connection_signal_subscribe(
         bus, "org.freedesktop.UPower", "org.freedesktop.DBus.Properties",
@@ -1740,8 +1760,11 @@ static int run_power_daemon(void) {
 
     g_main_loop_run(pd.loop);
 
-    if (session_timer) {
-        g_source_remove(session_timer);
+    g_source_remove(session_timer);
+    if (monitor)
+        g_file_monitor_cancel(monitor);
+    power_hold_clear(&pd.power);
+    if (board) {
         whisper_sync(FALSE, TRUE);
         eco_sync(&pd.eco, bus, FALSE);
     }

@@ -476,7 +476,7 @@ int sense_read_ac_online(void) {
     return ac;
 }
 
-static char *power_plans_config_path(void) {
+char *sense_power_plans_config_path(void) {
     const char *override = g_getenv("PNSENSE_CONFIG_DIR");
     const char *base = (override && *override) ? override : g_get_user_config_dir();
     g_autofree char *dir = g_build_filename(base, "pnsense", NULL);
@@ -493,14 +493,14 @@ static char *power_plans_config_path(void) {
     return dest;
 }
 
-void sense_load_power_plans(char *ac_profile, size_t ac_sz,
-                            char *battery_profile, size_t bat_sz) {
+guint64 sense_load_power_plans(char *ac_profile, size_t ac_sz,
+                               char *battery_profile, size_t bat_sz) {
     if (ac_profile && ac_sz > 0)
         ac_profile[0] = '\0';
     if (battery_profile && bat_sz > 0)
         battery_profile[0] = '\0';
 
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     GKeyFile *kf = g_key_file_new();
     if (g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) {
         if (ac_profile && ac_sz > 0) {
@@ -514,7 +514,9 @@ void sense_load_power_plans(char *ac_profile, size_t ac_sz,
                 g_strlcpy(battery_profile, g_strstrip(v), bat_sz);
         }
     }
+    guint64 request = g_key_file_get_uint64(kf, "power_plans", "linux_performance_request", NULL);
     g_key_file_free(kf);
+    return request;
 }
 
 gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **error) {
@@ -528,7 +530,7 @@ gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **err
         return FALSE;
     }
 
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0755) != 0) {
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
@@ -539,6 +541,14 @@ gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **err
     GKeyFile *kf = g_key_file_new();
     g_key_file_load_from_file(kf, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
     g_key_file_set_string(kf, "power_plans", is_ac ? "ac" : "battery", profile);
+    /* Only an explicit AC plan selection requests desktop Performance.
+     * Older plans and writes to fan presets must not trigger a new hold. */
+    if (is_ac) {
+        if (g_str_equal(profile, "balanced-performance"))
+            g_key_file_set_uint64(kf, "power_plans", "linux_performance_request", g_get_real_time());
+        else
+            g_key_file_remove_key(kf, "power_plans", "linux_performance_request", NULL);
+    }
     gboolean ok = g_key_file_save_to_file(kf, path, error);
     g_key_file_free(kf);
     return ok;
@@ -569,7 +579,7 @@ gboolean sense_save_fan_plan(int ac, const char *profile, int cpu, int gpu, GErr
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Fan settings changed before saving.");
         return FALSE;
     }
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0700) != 0) {
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Cannot create fan plan directory.");
@@ -589,7 +599,7 @@ gboolean sense_apply_fan_plan(int ac, const char *profile, gboolean background, 
     g_autofree char *attr = sense_attribute_path("fan_speed");
     if (!attr || (background && !path_writable(attr)))
         return TRUE;
-    g_autofree char *path = power_plans_config_path();
+    g_autofree char *path = sense_power_plans_config_path();
     g_autoptr(GKeyFile) plans = g_key_file_new();
     if (g_file_test(path, G_FILE_TEST_EXISTS) &&
         !g_key_file_load_from_file(plans, path, G_KEY_FILE_NONE, error))
@@ -612,8 +622,7 @@ gboolean sense_apply_fan_plan(int ac, const char *profile, gboolean background, 
 }
 
 /* Restore the firmware plan at login/resume or on a power source
- * change. A desktop Performance hold also changes the platform profile on
- * TuneD systems, including when it is released. Leave CPU policy to Linux. */
+ * change. Desktop profile ownership stays in the session daemon. */
 void sense_apply_saved_power_plan(int *last_ac, gboolean force_check) {
     int ac = sense_read_ac_online();
     if ((ac != 0 && ac != 1) || (!force_check && ac == *last_ac))

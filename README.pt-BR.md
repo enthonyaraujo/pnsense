@@ -28,7 +28,7 @@ Selecione **AC** para uso na tomada ou **Battery** para uso na bateria. O perfil
 
 ![Perfis Eco e Balanced na bateria de um Nitro](docs/images/power.png)
 
-Na configuração validada do Nitro ANV15-51, **AC → Performance** ativa o perfil térmico da Acer e solicita +100 MHz no núcleo da GPU. No i5-13420H, a versão de teste favorece temporariamente a eficiência quando a CPU esquenta. A carga da GPU deixou de acionar o aumento de desempenho da CPU. Em Auto, o firmware ajusta as ventoinhas. Balanced e Performance lembram os ajustes manuais separadamente. Consulte os [ajustes de energia do Linux e da NVIDIA](docs/gpu-profiles.pt-BR.md) para entender as diferenças entre modelos.
+Selecione **AC → Performance** para ativar o perfil térmico da Acer e solicitar **Desempenho** no Linux ao mesmo tempo. Após atualizar, clique em Performance uma vez, mesmo se o botão já estiver marcado. No Nitro ANV15-51 com a RTX 3050 validada, o ajuste de +100 MHz continua independente. O modo combinado pode aumentar a temperatura e a rotação das ventoinhas. Veja [como conferir os dois perfis e o controle térmico](docs/gpu-profiles.pt-BR.md).
 
 ## Configurações de hardware
 

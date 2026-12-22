@@ -6,42 +6,33 @@ The verified combination is **Acer Nitro ANV15-51**, NVIDIA PCI ID
 `10de:25ac`, subsystem `1025:171e` (RTX 3050 Laptop 6 GB). Other boards,
 including other GPUs sold under this laptop name, keep their normal thermal
 profiles. Missing identification, multiple NVIDIA display devices or a
-missing PNSense platform profile disable these adjustments.
+missing PNSense platform profile disable the board-specific GPU adjustments.
 
 | Display name | Kernel profile | Additional behavior |
 | --- | --- | --- |
-| Performance | `balanced-performance` | On AC, request a +100 MHz GPU core offset |
+| Performance | `balanced-performance` | On AC, request Linux Performance and +100 MHz on the supported GPU |
 | Balanced | `balanced` | Release PNSense adjustments |
 | Quiet | `quiet` | Request WhisperMode on AC when supported |
 | Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
 
 ## Acer Performance and CPU frequency
 
-To test on AC, select **Balanced** in Linux first, then **AC → Performance**
-in PNSense. The firmware should report `balanced-performance`. GNOME may
-still show Balanced. CPU frequency follows the Linux policy, workload and
-thermal limits. PNSense leaves CPU turbo, minimum frequency and power
-limits unchanged.
+Select **AC → Performance** in PNSense. The Acer profile should report `balanced-performance` and Linux should report `performance`. After upgrading, select Performance once to enable the combination for the saved AC plan. Older saved plans keep their previous behavior until selected again.
 
-On the tested Fedora system, releasing a temporary Linux Performance hold
-also caused TuneD to restore the Acer thermal profile to Balanced. This
-removed the +100 MHz graphics offset during gameplay. PNSense no longer
-requests that hold. Changes in CPU temperature or load no longer trigger
-profile changes in the session service.
+The user service `pnsense-power.service` requests Performance through the PowerProfiles interface of TuneD or power-profiles-daemon and checks the active mode. The request stays active when the window closes. Leaving Performance, unplugging the charger or stopping the service releases it. Linux chooses the resulting profile based on its previous setting and other requests. A manual GNOME selection takes priority. Click Performance again to request both modes. The service also restores saved plans on startup, resume and reconnection to AC.
 
-The service restores the saved plan on startup, resume and AC/battery
-transitions. If a hotkey or another application changes the thermal profile,
-PNSense respects the change. The GPU offset follows the actual firmware
-profile and power source.
+TuneD can temporarily reset the Acer profile when switching Linux policies. PNSense checks the profile after the switch and again after 650 ms. Check the user service log for confirmation. If the provider is missing, denies the request or prioritizes Power Saver, firmware controls remain available. The Linux request requires the PNSense driver's `balanced-performance` mode. The GPU offset remains limited to the verified board.
 
-### Test build CPU and fan behavior
+### CPU and fan behavior
 
-On the i5-13420H in the Nitro configuration above, all 12 policies must be online with active Intel P-State, the `powersave` governor and an energy performance preference (EPP) of `balance_performance`. PNSense respects a manual GNOME Performance setting, which prevents this adjustment. Use GNOME Balanced for testing.
+**Combined operation may increase temperature and fan noise.** On the tested Fedora system, TuneD controls CPU policy in Performance. PNSense respects that choice and cannot apply its 78 °C efficiency preference while the governor is `performance`. Return to **Balanced** if thermal throttling occurs.
+
+The supplementary controls below apply only to the verified i5-13420H configuration when all 12 policies are online with active Intel P-State, the `powersave` governor and an energy performance preference (EPP) of `balance_performance`.
 
 - On AC in Performance with the RTX awake, the service samples CPU package temperature every 500 ms. It keeps the normal Linux preference even at 100% GPU utilization.
 - At 78 °C or above the service requests `balance_power` and checks all 12 policies. It restores `balance_performance` after 20 consecutive seconds of readings at or below 70 °C. A higher reading restarts the wait.
 - Leaving Performance, unplugging AC, GPU suspension, losing the sensor or stopping the service releases only the settings PNSense still owns. CPU thermal management preserves the Acer profile and +100 MHz graphics offset while the profile and power source allow it.
-- These thresholds are experimental. The [Intel P-State preference](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influences frequency selection. Temperature can still rise between readings. In the previous RDR2 test, EPP `performance` activated before a 100 °C spike. This build removes that trigger. Temperature and FPS still need a new hardware test.
+- These thresholds are experimental. The [Intel P-State preference](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) influences frequency selection. Temperature can still rise between readings. In the RDR2 test on `77afe12`, EPP `performance` activated before a 100 °C spike. GPU utilization no longer triggers that change. Explicit Performance selection requests the Linux mode. Temperature and FPS still need a new hardware test.
 
 **Balanced** and **Performance** default to **Auto**, letting the firmware adjust fan speed to temperature. Selecting Auto, Max or Custom saves the confirmed pair by profile and power source in `power_plans.ini`. Selecting a profile or restoring the session plan recalls that pair. The driver selects Auto when switching to Eco or Quiet.
 
