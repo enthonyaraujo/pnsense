@@ -138,10 +138,9 @@ gboolean sense_find_platform_profile(char *profile_path, size_t profile_sz,
 gboolean sense_profile_allowed_on_power(const char *profile, int ac_online);
 gboolean sense_set_profile(const char *profile, GError **error);
 int sense_read_ac_online(void);
-int sense_read_package_temp(void);
-int sense_read_awake_gpu_load(const char *board);
 
 /* Persistent AC / Battery power plan preferences */
+void sense_apply_saved_power_plan(int *last_ac, gboolean force_check);
 void sense_load_power_plans(char *ac_profile, size_t ac_sz,
                             char *battery_profile, size_t bat_sz);
 gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **error);

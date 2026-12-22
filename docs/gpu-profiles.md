@@ -10,56 +10,29 @@ missing PNSense platform profile disable these adjustments.
 
 | Display name | Kernel profile | Additional behavior |
 | --- | --- | --- |
-| Performance | `balanced-performance` | On AC, request +100 MHz on the GPU and adapt the Linux power policy to demand |
+| Performance | `balanced-performance` | On AC, request a +100 MHz GPU core offset |
 | Balanced | `balanced` | Release PNSense adjustments |
 | Quiet | `quiet` | Request WhisperMode on AC when supported |
 | Eco | `low-power` | Request WhisperMode when supported. On battery, reduce screen brightness and volume and turn off supported keyboard lighting |
 
-## Linux Performance on AC
+## Acer Performance and CPU frequency
 
-On the configuration above, select **AC → Performance**. The firmware
-profile is called `balanced-performance` in Linux. Fedora's TuneD mapping on
-the tested machine recognized `balanced`, `quiet` and `low-power` but ignored
-`balanced-performance`. This allowed the CPU to stay on a balanced policy.
+To test on AC, select **Balanced** in Linux first, then **AC → Performance**
+in PNSense. The firmware should report `balanced-performance`. GNOME may
+still show Balanced. CPU frequency follows the Linux policy, workload and
+thermal limits. PNSense leaves CPU turbo, minimum frequency and power
+limits unchanged.
 
-The user service checks the saved AC plan and the active firmware mode every
-two seconds. Both must indicate Performance. The following thresholds are
-PNSense policy choices for the verified configuration, not Acer specifications.
+On the tested Fedora system, releasing a temporary Linux Performance hold
+also caused TuneD to restore the Acer thermal profile to Balanced. This
+removed the +100 MHz graphics offset during gameplay. PNSense no longer
+requests that hold. Changes in CPU temperature or load no longer trigger
+profile changes in the session service.
 
-- Request a temporary Linux Performance hold after three consecutive samples
-  with NVIDIA load at least 50% and CPU package temperature below 80 °C.
-  GPU workloads other than games can also trigger it.
-- Release after three samples below 20% load, or on the first check with a
-  suspended GPU, unavailable telemetry or CPU temperature at least 90 °C.
-  After a hot sample, wait at least 60 seconds before qualifying again.
-  At idle, GPU utilization probes are spaced by at least ten seconds while
-  the GPU stays awake. The service skips NVML if it sees a sleeping GPU.
-- Changing plans, disconnecting AC or stopping the service releases the hold.
-  Manual cancellation is respected until you leave and re-enter the plan.
-
-The hold uses the Power Profiles D-Bus API. Without a hold, the desktop's
-own policy applies. Leave it on Balanced for adaptive CPU scaling. A manually
-selected Performance policy or another app's hold may still keep the CPU
-minimum high. The firmware profile and GPU offset work independently of
-the hold. Firmware fan speeds can still be higher than in Balanced.
-
-TuneD can reset the firmware to Balanced during a policy change. PNSense
-checks once at the transition and reapplies the matching AC plan if it is
-still selected. It does not continually rewrite the firmware.
-
-### What was verified
-
-In an idle test with the adaptive build, the CPU minimum stayed at 10% with
-Turbo enabled and the firmware in Performance. Load transitions were tested
-with simulated samples. In the earlier forced-hold test on Fedora with an
-i5-13420H, the governor changed from `powersave` to
-`performance`, the energy preference from `balance_performance` to
-`performance`, and Intel P-State's minimum performance percentage from 10
-to 100. This is a policy setting, not CPU utilization. It can increase heat
-and power use. The long and short package power limits read 65 W and 115 W
-in both states. NVML reported a +100 MHz graphics offset. Returning to
-Balanced released the hold and offset. PNSense does not write CPU ratios,
-voltages or power limits.
+The service restores the saved plan on startup, resume and AC/battery
+transitions. If a hotkey or another application changes the thermal profile,
+PNSense respects the change. The GPU offset follows the actual firmware
+profile and power source.
 
 Check the three layers separately while plugged in.
 
@@ -71,12 +44,10 @@ journalctl --user -b -u pnsense-power.service
 journalctl -b -u pnsense-gpu.service
 ```
 
-For an FPS comparison, repeat the same scene on AC at the same resolution,
-graphics settings and starting temperature. Record average FPS and 1% lows
-for Balanced, firmware Performance alone and combined Performance. To isolate
-the CPU policy, confirm that the firmware mode and GPU offset match between
-the last two runs. These checks establish profile behavior. They do not
-establish an FPS gain or parity with Windows.
+To compare FPS, repeat the same scene on AC with the same resolution,
+graphics settings, CPU policy and starting temperature. Record average FPS
+and 1% lows in PNSense Balanced and Performance. Confirming the profile and
+GPU offset alone does not establish an FPS gain.
 
 ## Graphics clock
 
@@ -150,4 +121,3 @@ Static analysis of NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256
 
 No direct CPU overclock was identified in these handlers. The firmware's
 internal behavior and Windows runtime power policy remain unverified.
-The Linux hold is a PNSense implementation choice.

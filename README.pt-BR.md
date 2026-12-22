@@ -28,7 +28,7 @@ Selecione **AC** para uso na tomada ou **Battery** para uso na bateria. O perfil
 
 ![Perfis Eco e Balanced na bateria de um Nitro](docs/images/power.png)
 
-Na configuração validada do Nitro ANV15-51, **AC → Performance** solicita Desempenho no Linux somente com carga gráfica sustentada e margem térmica na CPU. Consulte os [ajustes de energia do Linux e da NVIDIA](docs/gpu-profiles.pt-BR.md) para entender as diferenças entre modelos.
+Na configuração validada do Nitro ANV15-51, **AC → Performance** ativa o perfil térmico da Acer e solicita +100 MHz no núcleo da GPU. O Linux continua gerenciando a frequência da CPU. Consulte os [ajustes de energia do Linux e da NVIDIA](docs/gpu-profiles.pt-BR.md) para entender as diferenças entre modelos.
 
 ## Configurações de hardware
 

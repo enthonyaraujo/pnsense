@@ -13,7 +13,6 @@
 #include "eco.h"
 #include "fangauge.h"
 #include "gpu-profile.h"
-#include "power-hold.h"
 #include "settings.h"
 #include "style.h"
 #include "whisper.h"
@@ -1625,8 +1624,6 @@ typedef struct {
     GDBusConnection *bus;
     const char *board;
     EcoSession eco;
-    PowerHold performance;
-    PowerDemand demand;
 } PowerDaemon;
 
 static gboolean sync_session_profile(gpointer data) {
@@ -1634,12 +1631,9 @@ static gboolean sync_session_profile(gpointer data) {
     int ac = sense_read_ac_online();
     GpuMode mode = gpu_read_mode("/", ac);
     char mains[64] = "", battery[64] = "";
-    if (mode == GPU_PERFORMANCE || mode == GPU_QUIET || mode == GPU_ECO)
+    if (mode == GPU_QUIET || mode == GPU_ECO)
         sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
     const char *saved = ac == 1 ? mains : battery;
-    gboolean selected = ac == 1 && mode == GPU_PERFORMANCE && !strcmp(saved, "balanced-performance");
-    gboolean boost = power_demand_sample(&pd->demand, selected ? pd->board : NULL);
-    power_hold_sync(&pd->performance, ac, mode, saved, boost);
     gboolean quiet = (ac == 0 || ac == 1) &&
                      ((mode == GPU_QUIET && !strcmp(saved, "quiet")) ||
                       (mode == GPU_ECO && !strcmp(saved, "low-power")));
@@ -1648,46 +1642,10 @@ static gboolean sync_session_profile(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
-static void daemon_apply_for_current_power(PowerDaemon *pd, gboolean force_check) {
-    int ac = sense_read_ac_online();
-    if (ac != 1) {
-        power_demand_sample(&pd->demand, NULL);
-        power_hold_release(&pd->performance);
-    }
-    if (ac != 0 && ac != 1)
-        return;
-    if (!force_check && ac == pd->last_ac)
-        return;
-    pd->last_ac = ac;
-
-    char ac_prof[64], bat_prof[64];
-    sense_load_power_plans(ac_prof, sizeof(ac_prof), bat_prof, sizeof(bat_prof));
-    const char *target = (ac == 1) ? ac_prof : bat_prof;
-    if (!*target || !sense_profile_allowed_on_power(target, ac))
-        return;
-
-    /* Check current profile and writability directly (never spawn pkexec from background daemon) */
-    char prof_path[512], choices_path[512];
-    if (!sense_find_platform_profile(prof_path, sizeof(prof_path),
-                                     choices_path, sizeof(choices_path), NULL)) {
-        return;
-    }
-    if (access(prof_path, W_OK) != 0)
-        return;
-
-    g_autofree char *cur = NULL;
-    if (g_file_get_contents(prof_path, &cur, NULL, NULL) && cur)
-        g_strstrip(cur);
-    if (g_strcmp0(cur, target) == 0)
-        return;
-
-    sense_set_profile(target, NULL);
-}
-
 static gboolean daemon_debounce_cb(gpointer data) {
     PowerDaemon *pd = data;
     pd->debounce_id = 0;
-    daemon_apply_for_current_power(pd, FALSE);
+    sense_apply_saved_power_plan(&pd->last_ac, FALSE);
     return G_SOURCE_REMOVE;
 }
 
@@ -1711,7 +1669,7 @@ static void on_daemon_sleep(GDBusConnection *conn, const gchar *sender,
     gboolean going_to_sleep = FALSE;
     g_variant_get(params, "(b)", &going_to_sleep);
     if (!going_to_sleep)
-        daemon_apply_for_current_power(pd, TRUE);
+        sense_apply_saved_power_plan(&pd->last_ac, TRUE);
 }
 
 static gboolean on_daemon_term(gpointer data) {
@@ -1734,7 +1692,7 @@ static int run_power_daemon(void) {
                       .bus = bus, .board = board};
 
     /* Initial sync at login/service start only if user previously saved a plan */
-    daemon_apply_for_current_power(&pd, TRUE);
+    sense_apply_saved_power_plan(&pd.last_ac, TRUE);
     guint session_timer = 0;
     if (board) {
         if (!whisper_available())
@@ -1760,7 +1718,6 @@ static int run_power_daemon(void) {
 
     if (session_timer) {
         g_source_remove(session_timer);
-        power_hold_release(&pd.performance);
         whisper_sync(FALSE, TRUE);
         eco_sync(&pd.eco, bus, FALSE);
     }

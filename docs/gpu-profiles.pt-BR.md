@@ -6,28 +6,18 @@ A combinação verificada é o **Acer Nitro ANV15-51** com NVIDIA de ID PCI `10d
 
 | Nome na interface | Perfil do kernel | Comportamento adicional |
 | --- | --- | --- |
-| Performance | `balanced-performance` | Na tomada, solicita +100 MHz na GPU e adapta a política do Linux à demanda |
+| Performance | `balanced-performance` | Na tomada, solicita +100 MHz no núcleo da GPU |
 | Balanced | `balanced` | Desfaz os ajustes do PNSense |
 | Quiet | `quiet` | Solicita WhisperMode na tomada, se disponível |
 | Eco | `low-power` | Solicita WhisperMode, se disponível. Na bateria, reduz brilho e volume e desliga a iluminação do teclado compatível |
 
-## Desempenho do Linux na tomada
+## Performance da Acer e frequência da CPU
 
-Na configuração acima, selecione **AC → Performance**. No Linux, esse perfil do firmware se chama `balanced-performance`. O TuneD do Fedora testado reconhecia `balanced`, `quiet` e `low-power`, mas ignorava `balanced-performance`. Por isso, a CPU podia continuar com uma política balanceada.
+Para testar na tomada, escolha **Balanceado** no Linux primeiro e depois **AC → Performance** no PNSense. O firmware deve indicar `balanced-performance`. O GNOME pode continuar mostrando Balanceado. A frequência da CPU varia de acordo com a política do Linux, a carga e os limites térmicos. O PNSense preserva as configurações de Turbo, frequência mínima e limites de potência da CPU.
 
-A cada dois segundos, o serviço da sessão confere se o plano salvo da tomada e o perfil ativo do firmware indicam Performance. Os limites abaixo são escolhas do PNSense para a configuração validada.
+No Fedora testado, ao liberar uma solicitação temporária de Desempenho, o TuneD também restaurava o perfil térmico da Acer para Balanced. Isso encerrava o ajuste de +100 MHz durante o jogo. O PNSense deixou de fazer essa solicitação. Mudanças de carga ou de temperatura da CPU já não fazem o serviço da sessão trocar o perfil.
 
-- Solicita Desempenho temporariamente no Linux após três amostras consecutivas com carga da NVIDIA de pelo menos 50% e temperatura do pacote da CPU abaixo de 80 °C. Outros trabalhos gráficos também podem ativar a solicitação.
-- Libera a solicitação após três leituras abaixo de 20% de carga ou na primeira verificação com GPU suspensa, leitura indisponível ou CPU a 90 °C ou mais. Depois de uma leitura quente, aguarda pelo menos 60 segundos antes de reavaliar. Em repouso, se a GPU continua acordada, as consultas de carga ficam espaçadas por pelo menos dez segundos. O serviço evita consultar a NVML quando detecta a GPU suspensa.
-- Trocar de plano, desconectar o carregador ou parar o serviço libera a solicitação. Se o usuário cancelar a solicitação, o PNSense respeita a escolha até sair e entrar novamente no plano.
-
-A solicitação usa a API Power Profiles do D-Bus. Sem ela, vale a política do ambiente gráfico. Deixe o Linux em Balanceado para permitir frequência adaptativa. Selecionar Desempenho manualmente no sistema ou mantê-lo por outro aplicativo pode elevar o mínimo da CPU. O perfil do firmware e o ajuste da GPU funcionam independentemente dessa solicitação. O firmware ainda pode manter as ventoinhas mais rápidas que em Balanced.
-
-O TuneD pode redefinir o firmware para Balanced durante a troca de política. Nessa transição, o PNSense verifica uma vez se o plano da tomada continua selecionado e, se necessário, reaplica o perfil correspondente.
-
-### O que foi validado
-
-No teste sem jogo com a versão adaptativa, o mínimo permaneceu em 10% com Turbo habilitado e Performance no firmware. As transições de carga foram testadas com amostras simuladas. No teste anterior com solicitação contínua no Fedora com i5-13420H, o governador passou de `powersave` para `performance`, a preferência de energia passou de `balance_performance` para `performance` e o percentual mínimo de desempenho do Intel P-State passou de 10 para 100. Esse percentual define uma política de desempenho e não representa uso de CPU. O consumo elétrico e o aquecimento podem aumentar. Os limites de potência de longa e curta duração permaneceram em 65 W e 115 W. A NVML confirmou +100 MHz na GPU. A volta ao Balanced liberou a solicitação e o ajuste gráfico. O PNSense não escreve em multiplicadores, tensões ou limites de potência da CPU.
+O serviço restaura o plano salvo ao iniciar, ao retomar da suspensão e ao trocar entre tomada e bateria. Se um atalho ou outro programa alterar o perfil térmico, o PNSense respeita a mudança. O ajuste da GPU acompanha o perfil efetivo e a alimentação.
 
 Com o notebook na tomada, confira o firmware, a política de energia e a GPU separadamente.
 
@@ -39,7 +29,7 @@ journalctl --user -b -u pnsense-power.service
 journalctl -b -u pnsense-gpu.service
 ```
 
-Para comparar FPS, repita a mesma cena na tomada com a mesma resolução, ajustes gráficos e temperatura inicial. Registre FPS médio e os 1% piores quadros (1% low) em Balanced, Performance só no firmware e Performance combinado. Para isolar o efeito da política da CPU, confirme que o perfil do firmware e o ajuste da GPU coincidem nos dois últimos testes. As verificações dos perfis não comprovam ganho de FPS nem paridade com o Windows.
+Para comparar FPS, repita a mesma cena na tomada, com a mesma resolução, ajustes gráficos, política de CPU e temperatura inicial. Registre o FPS médio e o indicador de 1% low em Balanced e Performance do PNSense. A confirmação do perfil e do ajuste da GPU, por si só, não comprova ganho de FPS.
 
 ## Frequência da GPU
 
@@ -69,4 +59,4 @@ Análise estática do NitroSense 5.2.84 x64, `AcerHardwareService.exe` (SHA-256 
 - Em `0x14000cee0`, a rotina envia ao WMI o ajuste `0x0b` com o modo no byte seguinte. Performance corresponde ao modo 4 (`0x040b`), também enviado pelo PNSense neste modelo. O modo 4 seleciona o nível 2 da GPU. REA `ev_ae1be4300502630aaec17aafc6a7d2892afb80c99f2b85d7175ca274a5a94e26`.
 - Em `0x14000d160`, a rotina da GPU aplica frequências específicas da placa. Na entrada PCI correspondente em `Nitro ANV15-51.ini`, Extreme indica +100 MHz no núcleo gráfico e ajuste de 0 MHz na memória. REA `ev_b4cd1b767503a6eb7958d69dc361af0beb6fc4a5ce8242b9f0f7b59a07a18e37`.
 
-Não foi identificado overclock direto da CPU nessas rotinas. O comportamento interno do firmware e a política do Windows em execução permanecem sem validação. A solicitação temporária de Desempenho no Linux é uma decisão do PNSense.
+Não foi identificado overclock direto da CPU nessas rotinas. O comportamento interno do firmware e a política do Windows em execução permanecem sem validação.

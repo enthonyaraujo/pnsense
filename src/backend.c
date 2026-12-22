@@ -543,6 +543,31 @@ gboolean sense_save_power_plan(gboolean is_ac, const char *profile, GError **err
     return ok;
 }
 
+/* Restore only the firmware plan, at login/resume or on a power source
+ * change. A desktop Performance hold also changes the platform profile on
+ * TuneD systems, including when it is released. Leave CPU policy to Linux. */
+void sense_apply_saved_power_plan(int *last_ac, gboolean force_check) {
+    int ac = sense_read_ac_online();
+    if ((ac != 0 && ac != 1) || (!force_check && ac == *last_ac))
+        return;
+    *last_ac = ac;
+
+    char mains[64], battery[64];
+    sense_load_power_plans(mains, sizeof(mains), battery, sizeof(battery));
+    const char *target = ac == 1 ? mains : battery;
+    if (!sense_profile_allowed_on_power(target, ac))
+        return;
+
+    /* The background service must never prompt for authorization. */
+    char path[512];
+    if (!sense_find_platform_profile(path, sizeof(path), NULL, 0, NULL) ||
+        access(path, W_OK) != 0)
+        return;
+    g_autofree char *current = read_text_raw(path);
+    if (g_strcmp0(current, target) != 0)
+        sense_set_profile(target, NULL);
+}
+
 gboolean sense_set_profile(const char *profile, GError **error) {
     char prof_path[512], choices_path[512];
     if (!sense_find_platform_profile(prof_path, sizeof(prof_path),
@@ -1179,44 +1204,6 @@ static gboolean nvml_ensure_loaded(SenseBackend *b) {
         }
     }
     return TRUE;
-}
-
-/* Use the Intel package sensor directly. Acer temperature channels may
- * lag behind coretemp and hwmon numbers are not stable across boots. */
-int sense_read_package_temp(void) {
-    g_autofree char *base = sys_path("/sys/devices/platform/coretemp.0/hwmon");
-    g_autoptr(GDir) dir = g_dir_open(base, 0, NULL);
-    const char *entry;
-    while (dir && (entry = g_dir_read_name(dir))) {
-        g_autofree char *path = g_build_filename(base, entry, NULL);
-        g_autofree char *file = g_build_filename(path, "temp1_label", NULL);
-        g_autofree char *label = read_text_raw(file);
-        if (g_strcmp0(label, "Package id 0") == 0) {
-            int temp = in_dir_int(path, "temp1_input");
-            return temp >= 1000 && temp <= 125000 ? temp / 1000 : SENSE_UNKNOWN;
-        }
-    }
-    return SENSE_UNKNOWN;
-}
-
-/* Only the verified single-NVIDIA configuration uses this short-lived
- * client. A persistent NVML handle would prevent runtime suspension. */
-int sense_read_awake_gpu_load(const char *board) {
-    if (g_root[0] || !board)
-        return SENSE_UNKNOWN;
-    g_autofree char *path = g_build_filename(board, "power/runtime_status", NULL);
-    g_autofree char *state = read_text_raw(path);
-    if (g_strcmp0(state, "active"))
-        return SENSE_UNKNOWN;
-    SenseBackend b;
-    sense_init(&b, TRUE);
-    NvmlUtilization util = {0};
-    int load = SENSE_UNKNOWN;
-    if (nvml_ensure_loaded(&b) && b.nv_get_util &&
-        b.nv_get_util(b.nvdevice, &util) == 0 && util.gpu <= 100)
-        load = (int)util.gpu;
-    sense_close(&b);
-    return load;
 }
 
 static void read_nvidia(SenseBackend *b, SenseSample *s) {
