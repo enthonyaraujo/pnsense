@@ -28,7 +28,7 @@ Select **AC** or **Battery**, then choose a profile for that power source. The c
 
 ![Battery profile selection with Eco and Balanced on an Acer Nitro](docs/images/power.png)
 
-On the verified Nitro ANV15-51 configuration, **AC → Performance** selects the Acer thermal profile and requests a +100 MHz GPU core offset. Linux continues to manage CPU frequency. See [Linux power and NVIDIA adjustments](docs/gpu-profiles.md) for model-specific behavior.
+On the verified Nitro ANV15-51 configuration, **AC → Performance** selects the Acer thermal profile and requests a +100 MHz GPU core offset. On the i5-13420H, the test build can temporarily favor CPU performance under sustained GPU load. The firmware controls fan speed in Auto. Balanced and Performance remember manual fan settings separately. See [Linux power and NVIDIA adjustments](docs/gpu-profiles.md) for model-specific behavior.
 
 ## Hardware settings
 

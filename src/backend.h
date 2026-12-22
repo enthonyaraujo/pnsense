@@ -140,6 +140,8 @@ gboolean sense_set_profile(const char *profile, GError **error);
 int sense_read_ac_online(void);
 
 /* Persistent AC / Battery power plan preferences */
+gboolean sense_save_fan_plan(int ac, const char *profile, int cpu, int gpu, GError **error);
+gboolean sense_apply_fan_plan(int ac, const char *profile, gboolean background, GError **error);
 void sense_apply_saved_power_plan(int *last_ac, gboolean force_check);
 void sense_load_power_plans(char *ac_profile, size_t ac_sz,
                             char *battery_profile, size_t bat_sz);

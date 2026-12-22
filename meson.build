@@ -31,7 +31,7 @@ c_args = [
 
 backend = static_library(
   'sense',
-  ['src/backend.c', 'src/driver.c', 'src/gpu-profile.c'],
+  ['src/backend.c', 'src/driver.c', 'src/gpu-profile.c', 'src/adaptive.c'],
   c_args: c_args,
   dependencies: [glib, gio, dl],
 )
@@ -164,10 +164,14 @@ if native_driver
     args: [files('tests/driver-migration.sh'), files('scripts/pnsense-helper'), driver_lifecycle])
 endif
 system_unit_dir = prefix / 'lib/systemd/system'
+epp_paths = []
+foreach cpu : range(12)
+  epp_paths += '-/sys/devices/system/cpu/cpufreq/policy@0@/energy_performance_preference'.format(cpu)
+endforeach
 configure_file(
   input: 'data/pnsense-gpu.service.in',
   output: 'pnsense-gpu.service',
-  configuration: {'LIBEXECDIR': libexecdir},
+  configuration: {'LIBEXECDIR': libexecdir, 'EPP_PATHS': ' '.join(epp_paths)},
   install_dir: system_unit_dir,
 )
 configure_file(

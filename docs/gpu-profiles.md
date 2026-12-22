@@ -34,6 +34,16 @@ transitions. If a hotkey or another application changes the thermal profile,
 PNSense respects the change. The GPU offset follows the actual firmware
 profile and power source.
 
+### Test build CPU and fan behavior
+
+On the i5-13420H in the Nitro configuration above, all 12 policies must be online with active Intel P-State, the `powersave` governor and an energy performance preference (EPP) of `balance_performance`. Test GNOME Performance separately. PNSense respects manual policies.
+
+- On AC in Performance with the RTX awake, three consecutive samples of at least 60% GPU utilization and CPU temperature below 80 °C select EPP `performance`. Sampling runs every 2 s, backing off to 10 s at idle.
+- Three samples below 25% GPU utilization release the preference. At 90 °C or higher, it is released immediately with a cooldown of at least 60 s. Missing telemetry, GPU suspension, leaving Performance, battery power or stopping the service also release the preference. The +100 MHz offset follows the profile and power source independently.
+- These are experimental PNSense thresholds. The EPP change keeps the CPU within factory limits. If another tool changes EPP or the governor, the service respects that choice and releases the other policies.
+
+**Balanced** and **Performance** default to **Auto**, letting the firmware adjust fan speed to temperature. Selecting Auto, Max or Custom saves the confirmed pair by profile and power source in `power_plans.ini`. Selecting a profile or restoring the session plan recalls that pair. The driver selects Auto when switching to Eco or Quiet.
+
 Check the three layers separately while plugged in.
 
 ```sh
@@ -69,9 +79,9 @@ ownership across automatic service restarts. The offset is a tuning request.
 Actual clock and FPS gains vary.
 
 Check the service journal with `journalctl -b -u pnsense-gpu.service`.
-Running the installed libexec tool `pnsense-gpu --check` reads the range
-and current offset without setting either. This explicit check may wake the
-GPU. To keep the firmware profiles without automatic graphics overclocking,
+Running the installed libexec tool `pnsense-gpu --check` shows the CPU policy,
+available RAPL limits, graphics offset and GPU power when available. This explicit check may wake the
+GPU. To keep the firmware profiles without the GPU offset or adaptive CPU preference,
 use `sudo systemctl mask --now pnsense-gpu.service`. Unmask and start it
 to opt back in.
 
@@ -147,6 +157,6 @@ GPU utilization was 99% in these samples. GPU power ranged from 50.26 to 56.44 W
 ### Application to PNSense and outstanding validation
 
 - Keep Acer thermal selection, board-specific NVML offsets and NVIDIA power management. Distinguish CPU frequency ceilings, measured clocks, both sets of limits and actual GPU power in diagnostics. Avoid hardcoding PL1, PL2, Tau or `scaling_max_freq` from this sample.
-- Compare fan state before and after profile changes. If a reproducible delay causes immediate verification in [sense_set_profile](../src/backend.c) to fail, test a second read after 30 ms. Do not repeat the write or force Max.
+- Compare fan state before and after profile changes. Check the second read after 30 ms if immediate verification in [sense_set_profile](../src/backend.c) fails.
 - Record Balanced → Performance → Balanced on the same physical notebook under Windows and Linux. Match scene, render resolution, API, V-Sync, power source and starting temperature. Record active power scheme and processor settings, both power interfaces when available, package power, effective clocks, thermal throttling, GPU, RPM and frame times. Compare average FPS and 1% lows across repeated runs.
-- On Linux, also compare both GNOME modes, selecting the Acer profile last and confirming +100 MHz. Only test a reversible CPU preference if performance improves consistently with other settings held equal. Check restoration on game exit and AC removal.
+- On Linux, also compare both GNOME modes, selecting the Acer profile last and confirming +100 MHz. Compare the test build with the previous build under identical conditions. Check restoration on game exit and AC removal.

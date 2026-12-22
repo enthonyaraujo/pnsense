@@ -369,6 +369,9 @@ typedef enum {
 typedef struct {
     App *app;
     HwOpKind kind;
+    int ac;
+    gboolean background;
+    GError *plan_error;
     int cpu;
     int gpu;
     char profile[64];
@@ -380,10 +383,15 @@ static void hw_op_thread(GTask *task, gpointer source, gpointer task_data, GCanc
     HwOpJob *job = task_data;
     GError *err = NULL;
     gboolean ok = FALSE;
-    if (job->kind == HW_OP_FANS)
+    if (job->kind == HW_OP_FANS) {
         ok = sense_set_fans(job->cpu, job->gpu, &err);
-    else if (job->kind == HW_OP_PROFILE)
+        if (ok)
+            sense_save_fan_plan(job->ac, job->profile, job->cpu, job->gpu, &job->plan_error);
+    } else if (job->kind == HW_OP_PROFILE) {
         ok = sense_set_profile(job->profile, &err);
+        if (ok)
+            sense_apply_fan_plan(job->ac, job->profile, job->background, &job->plan_error);
+    }
 
     if (ok)
         g_task_return_boolean(task, TRUE);
@@ -427,8 +435,9 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                     show_toast(t, a);
                 }
             } else {
-                gboolean is_ac = (a->sample.ac != 0);
-                if (sense_save_power_plan(is_ac, job->profile, NULL)) {
+                a->custom_editing = FALSE;
+                gboolean is_ac = job->ac == 1;
+                if (job->ac >= 0 && sense_save_power_plan(is_ac, job->profile, NULL)) {
                     g_strlcpy(is_ac ? a->saved_plan_ac : a->saved_plan_bat,
                               job->profile, sizeof(a->saved_plan_ac));
                     driver_ensure_user_power_daemon_async();
@@ -438,6 +447,11 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
                 g_autofree char *t = g_strdup_printf("Profile: %s", nice);
                 show_toast(t, a);
             }
+            if (job->plan_error) {
+                g_message("Fan plan: %s", job->plan_error->message);
+                show_toast(job->kind == HW_OP_FANS ? "Fans applied, preset not saved." :
+                           "Profile applied, fan settings not confirmed.", a);
+            }
         } else {
             /* Roll back any optimistic Custom mode toggle on error and show real reason */
             a->custom_editing = FALSE;
@@ -446,6 +460,7 @@ static void hw_op_done(GObject *source, GAsyncResult *res, gpointer data) {
         trigger_poll_async(a);
     }
     g_clear_error(&err);
+    g_clear_error(&job->plan_error);
     g_free(job);
 }
 
@@ -454,6 +469,9 @@ static void run_hw_op(App *a, HwOpJob *job) {
         g_free(job);
         return;
     }
+    job->ac = a->sample.ac;
+    if (job->kind == HW_OP_FANS)
+        g_strlcpy(job->profile, a->sample.profile, sizeof(job->profile));
     set_controls_busy(a, TRUE);
     GTask *task = g_task_new(NULL, NULL, hw_op_done, job);
     g_task_set_task_data(task, job, NULL);
@@ -759,6 +777,11 @@ static void update_header_and_banner(App *a) {
 }
 
 static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
+    if (a->sample.ac != new_sample->ac || strcmp(a->sample.profile, new_sample->profile)) {
+        a->custom_editing = FALSE;
+        for (int i = 0; i < 2; i++)
+            g_clear_handle_id(&a->slider_debounce[i], g_source_remove);
+    }
     a->sample = *new_sample;
     SenseSample *s = &a->sample;
 
@@ -898,6 +921,7 @@ static void apply_sample_to_ui(App *a, const SenseSample *new_sample) {
                 HwOpJob *job = g_new0(HwOpJob, 1);
                 job->app = a;
                 job->kind = HW_OP_PROFILE;
+                job->background = TRUE;
                 g_strlcpy(job->profile, target, sizeof(job->profile));
                 run_hw_op(a, job);
             }

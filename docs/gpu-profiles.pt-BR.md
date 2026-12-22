@@ -19,6 +19,16 @@ No Fedora testado, ao liberar uma solicitação temporária de Desempenho, o Tun
 
 O serviço restaura o plano salvo ao iniciar, ao retomar da suspensão e ao trocar entre tomada e bateria. Se um atalho ou outro programa alterar o perfil térmico, o PNSense respeita a mudança. O ajuste da GPU acompanha o perfil efetivo e a alimentação.
 
+### CPU e ventoinhas na versão de teste
+
+No i5-13420H do Nitro acima, o serviço verifica se as 12 políticas estão online com Intel P-State ativo, governador `powersave` e preferência entre energia e desempenho (EPP) em `balance_performance`. Se o GNOME já estiver em Desempenho, mantenha esse cenário como teste separado. O PNSense respeita a política manual.
+
+- Com Performance na tomada e a RTX ativa, três leituras consecutivas de GPU a pelo menos 60% e CPU abaixo de 80 °C ativam EPP `performance`. A leitura ocorre a cada 2 s, com intervalo de 10 s em repouso.
+- Três leituras abaixo de 25% de GPU liberam o ajuste. A 90 °C ou mais, o serviço o libera imediatamente e espera pelo menos 60 s. Perda de telemetria, suspensão da GPU, saída do perfil, bateria e parada do serviço também liberam a preferência. Os +100 MHz seguem o perfil e a alimentação de forma independente.
+- Esses limites são experimentais do PNSense. O ajuste de EPP mantém a CPU dentro dos limites de fábrica. Se outra ferramenta mudar a preferência ou o governador, o serviço preserva a mudança e recua nas demais políticas.
+
+Ao selecionar **Balanced** ou **Performance**, o PNSense usa **Auto** por padrão. O firmware adapta as rotações à temperatura. Selecionar Auto, Max ou Custom salva o par confirmado por perfil e fonte de alimentação em `power_plans.ini`. A restauração ocorre ao selecionar o perfil ou restaurar o plano da sessão. Em Eco e Quiet, o driver seleciona Auto na troca de perfil.
+
 Com o notebook na tomada, confira o firmware, a política de energia e a GPU separadamente.
 
 ```sh
@@ -39,7 +49,7 @@ A cada dois segundos, o serviço verifica a alimentação e o estado da GPU. Adi
 
 Ao sair de Performance, desconectar o carregador ou parar o serviço, ele remove apenas os +100 MHz que aplicou, desde que o valor não tenha mudado. Se a GPU estiver suspensa, a verificação ocorre ao despertar. Um arquivo privado mantém o registro do ajuste entre reinicializações automáticas do serviço. O ganho real de frequência e FPS varia.
 
-Consulte `journalctl -b -u pnsense-gpu.service`. A ferramenta `pnsense-gpu --check` instalada em libexec lê a faixa e o ajuste atual sem alterá-los, mas pode despertar a GPU. Para manter os perfis térmicos sem overclock automático, execute `sudo systemctl mask --now pnsense-gpu.service`. Para reativar, remova a máscara com `systemctl unmask` e inicie o serviço.
+Consulte `journalctl -b -u pnsense-gpu.service`. A ferramenta `pnsense-gpu --check` instalada em libexec mostra a política da CPU, os limites RAPL disponíveis, o ajuste gráfico e a potência da GPU quando disponível, mas pode despertar a GPU. Para manter os perfis térmicos sem o ajuste da GPU e a preferência adaptativa da CPU, execute `sudo systemctl mask --now pnsense-gpu.service`. Para reativar, remova a máscara com `systemctl unmask` e inicie o serviço.
 
 ## Recursos da sessão
 
@@ -86,6 +96,6 @@ Nessas amostras, a utilização da GPU ficou em 99%, o consumo variou de 50,26 a
 ### Aplicação no PNSense e validação pendente
 
 - Manter a seleção térmica da Acer, o ajuste NVML por placa e a gestão de potência da NVIDIA. Distinguir no diagnóstico o teto da CPU, a frequência medida, os dois conjuntos de limites e a potência efetiva da GPU. Evitar fixar PL1, PL2, Tau ou `scaling_max_freq` com base nesta amostra.
-- Na troca de perfil, comparar o estado das ventoinhas antes e depois. Se a confirmação imediata em [sense_set_profile](../src/backend.c) falhar por atraso reproduzível, testar uma segunda leitura após 30 ms. Não repetir a escrita nem forçar Max.
+- Na troca de perfil, comparar o estado das ventoinhas antes e depois. Conferir o resultado da segunda leitura após 30 ms se a confirmação imediata em [sense_set_profile](../src/backend.c) falhar.
 - No mesmo notebook físico, registrar Balanced → Performance → Balanced no Windows e no Linux. Usar a mesma cena, resolução de renderização, API, V-Sync, fonte e temperatura inicial. Registrar o esquema ativo e os parâmetros da CPU, ambas as interfaces de potência quando disponíveis, potência do pacote, clocks efetivos, limitações térmicas, GPU, RPM e tempos de quadro. Comparar FPS médio e 1% low em execuções repetidas.
-- No Linux, comparar também os dois modos do GNOME, aplicando o perfil Acer por último e confirmando os +100 MHz. Só testar uma preferência de CPU reversível se houver ganho repetível com os demais parâmetros equivalentes. Verificar a restauração ao fechar o jogo e ao retirar a fonte.
+- No Linux, comparar também os dois modos do GNOME, aplicando o perfil Acer por último e confirmando os +100 MHz. Comparar a versão de teste com a anterior, mantendo os demais parâmetros equivalentes. Verificar a restauração ao fechar o jogo e ao retirar a fonte.

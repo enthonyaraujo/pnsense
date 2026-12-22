@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "backend.h"
+#include "adaptive.h"
 #include "gpu-profile.h"
 
 #include <dlfcn.h>
@@ -18,12 +19,17 @@ typedef struct {
 } Offset;
 G_STATIC_ASSERT(sizeof(Offset) == 24);
 
+typedef struct { unsigned gpu, memory; } Utilization;
+
 typedef struct {
     int (*init)(void);
     int (*shutdown)(void);
     int (*lookup)(const char *, void **);
     int (*get)(void *, Offset *);
     int (*set)(void *, Offset *);
+    int (*util)(void *, Utilization *);
+    int (*power)(void *, unsigned *);
+    int (*limit)(void *, unsigned *);
     void *device;
 } Nvml;
 
@@ -47,6 +53,8 @@ typedef struct {
     const char *board;
     const char *bus_id;
     ClockState state;
+    CpuPolicy cpu;
+    gint64 next_probe;
     gboolean awake, failed;
     gint64 retry_after;
     GpuMode mode;
@@ -55,6 +63,30 @@ typedef struct {
 
 static GpuMode current_mode(void) {
     return gpu_read_mode("/", sense_read_ac_online());
+}
+
+/* A short-lived NVML client only while the dGPU is already awake. The
+ * graphics offset has its own lifetime, independent of the CPU policy. */
+static void sync_cpu(Service *s, gboolean eligible) {
+    gint64 now = g_get_monotonic_time();
+    if (!eligible || s->cpu.overridden || now < s->cpu.cooldown) {
+        cpu_policy_sync(&s->cpu, eligible, -1, -1, now);
+        s->next_probe = 0;
+        return;
+    }
+    if (!s->cpu.owned && now < s->next_probe)
+        return;
+    int temp = cpu_package_temp();
+    int load = -1;
+    Nvml *nv = &s->nv;
+    if (temp > 0 && temp < 90 && nv->util && gpu_is_awake(s->board) && !nv->init()) {
+        Utilization util = {0};
+        if (!nv->lookup(s->bus_id, &nv->device) && !nv->util(nv->device, &util) && util.gpu <= 100)
+            load = (int)util.gpu;
+        nv->shutdown();
+    }
+    cpu_policy_sync(&s->cpu, current_mode() == GPU_PERFORMANCE, load, temp, now);
+    s->next_probe = now + (load < 25 ? 10 : 0) * G_USEC_PER_SEC;
 }
 
 /* No persistent NVML client. A handle held between checks prevents runtime D3. */
@@ -100,6 +132,7 @@ static gboolean tick(gpointer data) {
     gboolean changed = mode != s->mode || s->awake != awake;
     s->mode = mode;
     s->awake = awake;
+    sync_cpu(s, mode == GPU_PERFORMANCE && awake);
     if (mode != GPU_PERFORMANCE)
         s->state.overridden = FALSE;
     if (!awake || (!changed && (!s->failed || g_get_monotonic_time() < s->retry_after)) ||
@@ -132,6 +165,8 @@ int main(int argc, char **argv) {
     }
     g_autofree char *bus = g_path_get_basename(board);
     Service s = {.board = board, .bus_id = bus};
+    if (!check)
+        cpu_policy_recover(&s.cpu);
     void *lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib)
         return check ? 1 : 0;
@@ -146,7 +181,10 @@ int main(int argc, char **argv) {
     LOAD(get, "nvmlDeviceGetClockOffsets");
     LOAD(set, "nvmlDeviceSetClockOffsets");
 #undef LOAD
+    void *sym = dlsym(lib, "nvmlDeviceGetUtilizationRates");
+    memcpy(&s.nv.util, &sym, sizeof(s.nv.util));
     if (check) {
+        cpu_print_diagnostics();
         ClockRange range;
         gboolean ok = FALSE;
         if (s.nv.init() == 0) {
@@ -154,6 +192,15 @@ int main(int argc, char **argv) {
             if (ok)
                 g_print("%s graphics P0: %+d MHz, range [%d, %d] MHz.\n",
                         bus, range.current, range.minimum, range.maximum);
+            sym = dlsym(lib, "nvmlDeviceGetPowerUsage");
+            memcpy(&s.nv.power, &sym, sizeof(s.nv.power));
+            sym = dlsym(lib, "nvmlDeviceGetEnforcedPowerLimit");
+            memcpy(&s.nv.limit, &sym, sizeof(s.nv.limit));
+            unsigned mw;
+            if (ok && s.nv.power && !s.nv.power(s.nv.device, &mw))
+                g_print("GPU power: %.2f W\n", mw / 1000.0);
+            if (ok && s.nv.limit && !s.nv.limit(s.nv.device, &mw))
+                g_print("GPU enforced limit: %.2f W\n", mw / 1000.0);
             s.nv.shutdown();
         }
         dlclose(lib);
@@ -171,6 +218,7 @@ int main(int argc, char **argv) {
     g_source_remove(timer);
     g_source_remove(term);
     g_source_remove(interrupt);
+    cpu_policy_sync(&s.cpu, FALSE, -1, -1, g_get_monotonic_time());
     if (s.state.owned && !sync_gpu(&s, FALSE))
         g_warning("Could not confirm graphics offset restoration on shutdown.");
     g_main_loop_unref(s.loop);
